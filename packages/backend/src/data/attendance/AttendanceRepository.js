@@ -1,16 +1,21 @@
 import { Database } from '../../common/database/prisma.client.js';
 
+const STUDENT_NAME = { select: { firstName: true, lastName: true } };
+const MARKED_BY = { select: { firstName: true, lastName: true } };
+
 /** Only class of the attendance module that talks to the database. */
 export class AttendanceRepository {
   get #db() {
     return Database.getClient();
   }
 
+  // ---------- records ----------
+
   /** @returns the new record, or null if this student already has one for the session */
-  async create({ sessionId, studentId, scannedAt, status }) {
+  async create({ sessionId, studentId, scannedAt, status, method = 'QR', markedById = null, note = null }) {
     try {
       return await this.#db.attendanceRecord.create({
-        data: { sessionId, studentId, scannedAt, status },
+        data: { sessionId, studentId, scannedAt, status, method, markedById, note },
       });
     } catch (err) {
       if (err.code === 'P2002') return null; // unique (sessionId, studentId): concurrent scan
@@ -32,9 +37,38 @@ export class AttendanceRepository {
   findBySession(sessionId) {
     return this.#db.attendanceRecord.findMany({
       where: { sessionId },
-      include: { student: { select: { firstName: true, lastName: true } } },
+      include: { student: STUDENT_NAME },
       orderBy: { scannedAt: 'asc' },
     });
+  }
+
+  /**
+   * Every actively enrolled student of the course with their record for the session (or null),
+   * plus records of students who are no longer enrolled. Sorted by last name.
+   */
+  async findRoster(sessionId, courseId) {
+    const [enrollments, records] = await Promise.all([
+      this.#db.enrollment.findMany({
+        where: { courseId, status: 'ACTIVE' },
+        select: { student: { select: { id: true, firstName: true, lastName: true, studentNumber: true } } },
+      }),
+      this.#db.attendanceRecord.findMany({
+        where: { sessionId },
+        include: {
+          student: { select: { id: true, firstName: true, lastName: true, studentNumber: true } },
+          markedBy: MARKED_BY,
+        },
+      }),
+    ]);
+    const byStudent = new Map(records.map(({ student, ...record }) => [student.id, { student, record }]));
+    for (const { student } of enrollments) {
+      if (!byStudent.has(student.id)) byStudent.set(student.id, { student, record: null });
+    }
+    return [...byStudent.values()].sort(
+      (a, b) =>
+        a.student.lastName.localeCompare(b.student.lastName, 'sq') ||
+        a.student.firstName.localeCompare(b.student.firstName, 'sq'),
+    );
   }
 
   findByCourseAndPeriod(courseId, from, to) {
@@ -65,7 +99,16 @@ export class AttendanceRepository {
     return count > 0;
   }
 
-  /** Idempotent: students who already have a record are skipped. */
+  /** Reads the shared Course setting "scans must come from inside the room". */
+  async requiresLocation(courseId) {
+    const course = await this.#db.course.findUnique({ where: { id: courseId }, select: { requireLocation: true } });
+    return Boolean(course?.requireLocation);
+  }
+
+  /**
+   * Idempotent: students who already have a record are skipped.
+   * @returns {Promise<string[]>} the students who really got a new ABSENT record (a second call returns [])
+   */
   async createAbsentForMissing(sessionId, courseId) {
     const missing = await this.#db.enrollment.findMany({
       where: {
@@ -75,11 +118,13 @@ export class AttendanceRepository {
       },
       select: { studentId: true },
     });
-    const { count } = await this.#db.attendanceRecord.createMany({
-      data: missing.map(({ studentId }) => ({ sessionId, studentId, status: 'ABSENT' })),
+    if (missing.length === 0) return [];
+    const created = await this.#db.attendanceRecord.createManyAndReturn({
+      data: missing.map(({ studentId }) => ({ sessionId, studentId, status: 'ABSENT', method: 'SYSTEM' })),
       skipDuplicates: true,
+      select: { studentId: true },
     });
-    return count;
+    return created.map((r) => r.studentId);
   }
 
   /** Atomic status change. @returns false if the record is not in `fromStatus` */
@@ -89,5 +134,73 @@ export class AttendanceRepository {
       data: { status: toStatus },
     });
     return count === 1;
+  }
+
+  /**
+   * Atomic manual change (compare-and-set on the status).
+   * @returns the updated record, or null if its status changed in the meantime
+   */
+  async updateManual(id, fromStatus, { status, method, markedById, note }) {
+    const { count } = await this.#db.attendanceRecord.updateMany({
+      where: { id, status: fromStatus },
+      data: { status, method, markedById, note },
+    });
+    return count === 1 ? this.findById(id) : null;
+  }
+
+  // ---------- devices ----------
+
+  findDeviceByStudent(studentId) {
+    return this.#db.device.findUnique({ where: { studentId } });
+  }
+
+  findDeviceByHash(deviceHash) {
+    return this.#db.device.findUnique({ where: { deviceHash } });
+  }
+
+  /** @returns the device, or null if the student or the device is already registered (race) */
+  async registerDevice(studentId, deviceHash) {
+    try {
+      return await this.#db.device.create({ data: { studentId, deviceHash, lastSeenAt: new Date() } });
+    } catch (err) {
+      if (err.code === 'P2002') return null;
+      throw err;
+    }
+  }
+
+  async touchDevice(studentId) {
+    await this.#db.device.updateMany({ where: { studentId }, data: { lastSeenAt: new Date() } });
+  }
+
+  /** @returns false if the student had no device */
+  async deleteDevice(studentId) {
+    const { count } = await this.#db.device.deleteMany({ where: { studentId } });
+    return count > 0;
+  }
+
+  // ---------- scan log ----------
+
+  logAttempt(data) {
+    return this.#db.scanAttempt.create({ data });
+  }
+
+  /** Flagged attempts of a session with the student's name, newest first (at most 200). */
+  findFlaggedAttempts(sessionId) {
+    return this.#db.scanAttempt.findMany({
+      where: { sessionId, flagged: true },
+      select: {
+        id: true,
+        reason: true,
+        latitude: true,
+        longitude: true,
+        accuracy: true,
+        distanceMeters: true,
+        ip: true,
+        createdAt: true,
+        student: { select: { id: true, firstName: true, lastName: true, studentNumber: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
   }
 }

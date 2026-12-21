@@ -31,9 +31,20 @@ model User {
   firstName    String
   lastName     String
   email        String   @unique
-  passwordHash String
+  passwordHash String? // empty for users who only log in with Microsoft or Google
   role         UserRole
   isActive     Boolean  @default(true)
+
+  emailNotifications Boolean @default(true) // also send notifications by email (the user can turn it off)
+
+  // Login security (shared auth work)
+  mustChangePassword  Boolean   @default(false) // set when an admin creates the account or resets the password
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  totpSecret          String? // 2FA (authenticator app); only used once totpEnabled is true
+  totpEnabled         Boolean   @default(false)
+  totpLastStep        Int? // time step of the last accepted 2FA code: the same code cannot be used twice
 
   // Student only
   studentNumber String? @unique
@@ -47,23 +58,164 @@ model User {
   enrollments       Enrollment[]
   taughtCourses     Course[]           @relation("CourseProfessors")
   conductedSessions ClassSession[]
-  attendanceRecords AttendanceRecord[]
+  timetableSlots    TimetableSlot[]
+  attendanceRecords AttendanceRecord[] @relation("StudentRecords")
+  markedRecords     AttendanceRecord[] @relation("MarkedRecords") // records a professor set by hand
+  device            Device?
+  scanAttempts      ScanAttempt[]
 
-  reviewedJustifications Justification[]
+  reviewedJustifications Justification[]      @relation("ReviewedJustifications")
+  justifications         Justification[]      @relation("StudentJustifications")
+  notifications          Notification[]
+  identities             UserIdentity[]
+  refreshTokens          RefreshToken[]
+  passwordResetTokens    PasswordResetToken[]
+  auditEntries           AuditLog[]
+}
+
+// A logged-in browser. Only the hash is stored; the token itself lives in an httpOnly cookie.
+// Every refresh replaces the token with a new one of the same family; using a replaced token again
+// means it was stolen, so the whole family is revoked.
+model RefreshToken {
+  id           String    @id @default(uuid())
+  userId       String
+  tokenHash    String    @unique
+  familyId     String
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Who did what, when (append-only): logins, admin changes, manual attendance edits, decisions.
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String? // empty for the system or an unknown user (e.g. a failed login)
+  action     String // e.g. "auth.login", "admin.user.deactivate"
+  entityType String?
+  entityId   String?
+  details    Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+// Login with Microsoft or Google (shared auth work). The account must already exist:
+// the first external login links it by email, later logins find it by `subject`.
+enum IdentityProviderName {
+  MICROSOFT
+  GOOGLE
+}
+
+model UserIdentity {
+  id          String               @id @default(uuid())
+  userId      String
+  provider    IdentityProviderName
+  subject     String // the provider's permanent id: Microsoft "<tid>:<oid>", Google "sub"
+  email       String // the email at the time of linking (for the admin; never used to find the user again)
+  linkedAt    DateTime             @default(now())
+  lastLoginAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@unique([userId, provider]) // one Microsoft and one Google account per user
 }
 
 model Course {
-  id                            String @id @default(uuid())
-  code                          String @unique
-  name                          String
-  semester                      String
-  credits                       Int
-  maxAbsences                   Int
-  justificationDeadlineDays     Int    @default(7)
+  id                        String  @id @default(uuid())
+  code                      String  @unique
+  name                      String
+  semesterId                String?
+  credits                   Int
+  maxAbsences               Int
+  justificationDeadlineDays Int     @default(7)
+  lateAfterMinutes          Int     @default(15) // a scan later than this after the start is LATE
+  requireLocation           Boolean @default(false) // scans must come from inside the room (geofence)
 
-  professors  User[]         @relation("CourseProfessors")
-  enrollments Enrollment[]
-  sessions    ClassSession[]
+  semester       Semester?       @relation(fields: [semesterId], references: [id])
+  professors     User[]          @relation("CourseProfessors")
+  enrollments    Enrollment[]
+  sessions       ClassSession[]
+  timetable      TimetableSlot[]
+  justifications Justification[]
+
+  @@index([semesterId])
+}
+
+// ---------------------------------------------------------------------------
+// Admin data (shared work): rooms with their location, and semesters.
+// ---------------------------------------------------------------------------
+
+model Room {
+  id           String   @id @default(uuid())
+  name         String   @unique // e.g. "A1"
+  building     String?
+  latitude     Float? // the room's position, for the geofence check of scans
+  longitude    Float?
+  radiusMeters Int      @default(50)
+  capacity     Int?
+  createdAt    DateTime @default(now())
+
+  sessions       ClassSession[]
+  timetableSlots TimetableSlot[]
+}
+
+model Semester {
+  id        String     @id @default(uuid())
+  name      String     @unique // e.g. "2026/27 Dimëror"
+  startDate DateTime   @db.Date
+  endDate   DateTime   @db.Date
+  holidays  DateTime[] @db.Date // no sessions are generated on these days
+
+  courses        Course[]
+  timetableSlots TimetableSlot[]
+}
+
+/// sessions module: a weekly lesson ("DEV101, Monday 10:00–11:30, room A1") that
+/// TimetableSessionFactory turns into one ClassSession per week of the semester.
+model TimetableSlot {
+  id          String   @id @default(uuid())
+  courseId    String
+  professorId String
+  roomId      String
+  semesterId  String
+  weekday     Int // ISO: 1 = Monday … 7 = Sunday
+  startTime   String // "HH:MM", local time
+  endTime     String // "HH:MM", local time
+  createdAt   DateTime @default(now())
+
+  course    Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  professor User           @relation(fields: [professorId], references: [id])
+  room      Room           @relation(fields: [roomId], references: [id])
+  semester  Semester       @relation(fields: [semesterId], references: [id])
+  sessions  ClassSession[]
+
+  @@index([semesterId])
+  @@index([courseId])
 }
 
 model Enrollment {
@@ -88,6 +240,7 @@ enum SessionStatus {
   SCHEDULED
   OPEN
   CLOSED
+  CANCELLED
 }
 
 model ClassSession {
@@ -97,14 +250,24 @@ model ClassSession {
   date        DateTime      @db.Date
   startTime   DateTime
   endTime     DateTime
-  room        String
+  roomId      String
   status      SessionStatus @default(SCHEDULED)
+
+  timetableSlotId  String? // empty for a one-off session created by the admin
+  lateAfterMinutes Int       @default(15) // copied from the course when the session is created
+  openedAt         DateTime?
+  closedAt         DateTime?
+  cancelReason     String?
 
   course            Course             @relation(fields: [courseId], references: [id])
   professor         User               @relation(fields: [professorId], references: [id])
+  room              Room               @relation(fields: [roomId], references: [id])
+  timetableSlot     TimetableSlot?     @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
   tokens            QrToken[]
   attendanceRecords AttendanceRecord[]
+  scanAttempts      ScanAttempt[]
 
+  @@unique([timetableSlotId, date]) // generating the timetable twice never creates a session twice
   @@index([courseId, date])
   @@index([professorId, date]) // sessions: a professor's sessions of the day (GET /api/sessions/mine)
   @@index([status, endTime]) // sessions: find open sessions past endTime
@@ -133,20 +296,74 @@ enum AttendanceStatus {
   EXCUSED
 }
 
-model AttendanceRecord {
-  id        String           @id @default(uuid())
-  sessionId String
-  studentId String
-  scannedAt DateTime? // empty for absences
-  status    AttendanceStatus @default(PRESENT)
+// How a record was made: the student's QR scan, by hand by the professor, or by the system
+// (the absences created when a session closes).
+enum AttendanceMethod {
+  QR
+  MANUAL
+  SYSTEM
+}
 
-  session ClassSession @relation(fields: [sessionId], references: [id])
-  student User         @relation(fields: [studentId], references: [id])
+model AttendanceRecord {
+  id         String           @id @default(uuid())
+  sessionId  String
+  studentId  String
+  scannedAt  DateTime? // empty for absences and manual records
+  status     AttendanceStatus @default(PRESENT)
+  method     AttendanceMethod @default(QR)
+  markedById String? // the professor who set the status by hand
+  note       String? // required for a manual mark or change: why
+
+  session  ClassSession @relation(fields: [sessionId], references: [id])
+  student  User         @relation("StudentRecords", fields: [studentId], references: [id])
+  markedBy User?        @relation("MarkedRecords", fields: [markedById], references: [id], onDelete: SetNull)
 
   justification Justification?
 
   @@unique([sessionId, studentId]) // at most one record per student per session (NFR-5)
   @@index([studentId])
+}
+
+// The one phone a student scans with (anti-fraud). The browser keeps a random id; only its hash
+// is stored. The first scan registers it; scans from another device are rejected until an admin
+// resets it, and a device registered to another student is rejected and flagged.
+model Device {
+  id           String    @id @default(uuid())
+  studentId    String    @unique
+  deviceHash   String    @unique
+  registeredAt DateTime  @default(now())
+  lastSeenAt   DateTime?
+
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+enum ScanResult {
+  ACCEPTED
+  REJECTED
+}
+
+// Every scan attempt, accepted or not, with where it came from. Flagged attempts (shared device,
+// another device, outside the room) are shown to the professor of the session.
+model ScanAttempt {
+  id             String     @id @default(uuid())
+  studentId      String
+  sessionId      String? // empty when the QR code was not valid (the session is unknown)
+  result         ScanResult
+  reason         String? // ScanRejectReason when rejected
+  flagged        Boolean    @default(false)
+  latitude       Float?
+  longitude      Float?
+  accuracy       Float? // meters, as reported by the phone
+  distanceMeters Float? // from the room, when the geofence measured it
+  deviceHash     String?
+  ip             String?
+  createdAt      DateTime   @default(now())
+
+  student User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  session ClassSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId, flagged])
+  @@index([studentId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -161,13 +378,19 @@ enum JustificationStatus {
 }
 
 model Justification {
-  id          String              @id @default(uuid())
-  recordId    String              @unique // a record has at most one justification
-  reason      String
-  status      JustificationStatus @default(PENDING)
-  submittedAt DateTime            @default(now())
-  reviewedAt  DateTime?
-  reviewerId  String? // the professor who approved or rejected it
+  id            String              @id @default(uuid())
+  recordId      String              @unique // a record has at most one justification
+  // Copied from the record when it is submitted, so the module finds its own justifications
+  // (a student's, a course's) without reading the attendance and sessions tables.
+  studentId     String
+  courseId      String
+  sessionId     String
+  reason        String
+  status        JustificationStatus @default(PENDING)
+  submittedAt   DateTime            @default(now())
+  reviewedAt    DateTime?
+  reviewerId    String? // the professor who approved or rejected it
+  reviewComment String? // required when rejected, optional when approved
 
   // Optional document, kept in the database so access goes through the API (NFR-9).
   documentName String?
@@ -175,7 +398,31 @@ model Justification {
   documentData Bytes?
 
   record   AttendanceRecord @relation(fields: [recordId], references: [id])
-  reviewer User?            @relation(fields: [reviewerId], references: [id])
+  student  User             @relation("StudentJustifications", fields: [studentId], references: [id])
+  course   Course           @relation(fields: [courseId], references: [id])
+  reviewer User?            @relation("ReviewedJustifications", fields: [reviewerId], references: [id])
 
   @@index([status])
+  @@index([courseId, status]) // a professor's inbox
+  @@index([studentId])
+}
+
+// ---------------------------------------------------------------------------
+// notifications (shared): what a user is told in the app (the bell) and, if they want, by email.
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  type      String // NotificationType, e.g. "JUSTIFICATION_APPROVED"
+  title     String
+  body      String
+  link      String? // the app page to open, e.g. "justifications"
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
 }

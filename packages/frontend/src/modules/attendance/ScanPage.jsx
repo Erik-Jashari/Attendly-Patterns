@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { sendScan } from './attendance-api.js';
 import { createQrReader } from './qr-reader.js';
+import { getDeviceId, getLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
@@ -12,9 +13,12 @@ export default function ScanPage() {
 
   async function submit(token) {
     setScanning(false);
+    // The position and this browser's device id go with the scan; the server decides what the course needs.
+    setMessage({ text: 'Duke marrë vendndodhjen…' });
+    const location = await getLocation();
     setMessage({ text: 'Duke dërguar…' });
     try {
-      const record = await sendScan(token);
+      const record = await sendScan(token, { deviceId: getDeviceId(), location });
       setMessage({ ok: true, text: STATUS_TEXT[record.status] });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
@@ -66,6 +70,9 @@ export default function ScanPage() {
   return (
     <section>
       <h2>Skano kodin QR</h2>
+      <p className="muted">
+        Skanoni me telefonin tuaj, brenda sallës. Shfletuesi do të kërkojë vendndodhjen: lejojeni.
+      </p>
 
       <button type="button" onClick={() => { setMessage(null); setScanning(!scanning); }}>
         {scanning ? 'Ndalo' : 'Hap kamerën'}

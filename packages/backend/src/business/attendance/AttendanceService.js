@@ -1,93 +1,321 @@
-import { AttendanceStatus, ScanRejectReason } from '@attendly/shared';
+import { createHash } from 'node:crypto';
+import {
+  AttendanceMethod,
+  AttendanceStatus,
+  MANUAL_STATUSES,
+  ScanRejectReason,
+  SessionEventType,
+  sessionTopic,
+} from '@attendly/shared';
 import {
   ForbiddenError,
-  HttpError,
+  InvalidInputError,
   InvalidStateError,
   NotFoundError,
-  ScanRejectedError,
-} from '../../common/http/error-handler.js';
+} from '../../common/errors/domain-errors.js';
+import { AuditAction } from '../audit/AuditAction.js';
 import { IAttendanceService } from './IAttendanceService.js';
 import { ScanContext } from './ScanContext.js';
+import { ScanRejectedError } from './ScanRejectedError.js';
 
-const LATE_TOLERANCE_MS = 15 * 60 * 1000;
+const NOTE_MIN = 3;
+const NOTE_MAX = 300;
 
 /**
- * Also implements the sessions module's SessionClosedListener (onSessionClosed).
+ * Also implements the sessions module's SessionClosedListener (onSessionClosed), and is itself a
+ * subject (Observer): AbsencesRecordedListeners hear about every new ABSENT record.
  *
  * `sessions` is the ISessionsService of the sessions module, injected by app.js. Expected contract:
  *  - validateToken(value) -> ClassSession, throws an error named 'InvalidTokenError'
  *  - getSession(id)       -> ClassSession, throws NotFoundError
- *  - ClassSession: { id, courseId, professorId, status, startTime: Date }
+ *  - ClassSession: { id, courseId, professorId, status, startTime: Date, lateAfterMinutes, room }
  */
 export class AttendanceService extends IAttendanceService {
-  constructor({ repository, sessions, validator, now = () => new Date() }) {
+  #repository;
+  #sessions;
+  #validator;
+  #audit;
+  #events;
+  #now;
+  /** @type {import('./AbsencesRecordedListener.js').AbsencesRecordedListener[]} */
+  #absenceListeners = [];
+
+  /**
+   * @param {object} deps
+   * @param {import('../../data/attendance/AttendanceRepository.js').AttendanceRepository} deps.repository
+   * @param {import('../sessions/ISessionsService.js').ISessionsService} deps.sessions
+   * @param {import('./ScanValidator.js').ScanValidator} deps.validator
+   * @param {import('../audit/AuditService.js').AuditService} [deps.audit]
+   * @param {{ publish(topic: string, type: string, data: object): unknown } | null} [deps.events]
+   *   publisher of live events for the professor's page (EventHub in app.js)
+   * @param {() => Date} [deps.now]
+   */
+  constructor({ repository, sessions, validator, audit = null, events = null, now = () => new Date() }) {
     super();
-    this.repository = repository;
-    this.sessions = sessions;
-    this.validator = validator;
-    this.now = now;
+    this.#repository = repository;
+    this.#sessions = sessions;
+    this.#validator = validator;
+    this.#audit = audit;
+    this.#events = events;
+    this.#now = now;
   }
 
-  async scan(tokenValue, studentId) {
-    const session = await this.#sessionForToken(tokenValue);
-    const scannedAt = this.now();
-    await this.validator.validate(new ScanContext({ studentId, session, scannedAt }));
+  /**
+   * Pre: the QR token is valid and its session open; every ScanRule passes.
+   * Post: one PRESENT/LATE record for (session, student). Whatever the outcome, the attempt is
+   * written to the scan log (with location, device and IP), so the professor can see cheating.
+   */
+  async scan(tokenValue, studentId, { location = null, deviceId = null, ip = null } = {}) {
+    const deviceHash = deviceId ? AttendanceService.hashDevice(deviceId) : null;
+    const attempt = { studentId, sessionId: null, location, deviceHash, ip };
+    try {
+      const session = await this.#sessionForToken(tokenValue);
+      attempt.sessionId = session.id;
+      const scannedAt = this.#now();
+      await this.#validator.validate(new ScanContext({ studentId, session, scannedAt, location, deviceHash, ip }));
 
-    const onTime = scannedAt.getTime() <= session.startTime.getTime() + LATE_TOLERANCE_MS;
-    const record = await this.repository.create({
-      sessionId: session.id,
-      studentId,
-      scannedAt,
-      status: onTime ? AttendanceStatus.PRESENT : AttendanceStatus.LATE,
-    });
-    if (!record) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
-    return record;
+      const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
+      const record = await this.#repository.create({
+        sessionId: session.id,
+        studentId,
+        scannedAt,
+        status: scannedAt.getTime() <= lateAfter ? AttendanceStatus.PRESENT : AttendanceStatus.LATE,
+        method: AttendanceMethod.QR,
+      });
+      if (!record) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
+      this.#publish(session.id, SessionEventType.ATTENDANCE, { studentId, status: record.status });
+      return record;
+    } catch (err) {
+      attempt.error = err;
+      throw err;
+    } finally {
+      await this.#logAttempt(attempt);
+    }
   }
 
   async onSessionClosed(sessionId) {
-    const session = await this.sessions.getSession(sessionId);
-    if (session.status !== 'CLOSED') throw new InvalidStateError('Session is not closed');
-    await this.repository.createAbsentForMissing(sessionId, session.courseId);
+    const session = await this.#sessions.getSession(sessionId);
+    if (session.status !== 'CLOSED') throw new InvalidStateError('Seanca nuk është e mbyllur.');
+    const studentIds = (await this.#repository.createAbsentForMissing(sessionId, session.courseId)) ?? [];
+    if (studentIds.length > 0) this.#publish(sessionId, SessionEventType.ATTENDANCE, { absences: studentIds.length });
+    await this.#absencesRecorded(session, studentIds);
   }
 
   async markExcused(recordId) {
-    const changed = await this.repository.changeStatus(
+    const changed = await this.#repository.changeStatus(
       recordId,
       AttendanceStatus.ABSENT,
       AttendanceStatus.EXCUSED,
     );
-    if (changed) return;
+    if (changed) {
+      const { sessionId, studentId } = await this.getRecord(recordId);
+      this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status: AttendanceStatus.EXCUSED });
+      return;
+    }
     await this.getRecord(recordId); // NotFoundError if it does not exist
-    throw new InvalidStateError('Only an ABSENT record can be excused');
+    throw new InvalidStateError('Vetëm një mungesë mund të arsyetohet.');
   }
 
   async getRecord(recordId) {
-    const record = await this.repository.findById(recordId);
-    if (!record) throw new NotFoundError('Attendance record not found');
+    const record = await this.#repository.findById(recordId);
+    if (!record) throw new NotFoundError('Regjistrimi i prezencës nuk u gjet.');
     return record;
   }
 
   async getRecords(courseId, from, to) {
-    if (!(from <= to)) throw new HttpError(400, '"from" must not be after "to"');
-    return this.repository.findByCourseAndPeriod(courseId, from, to);
+    if (!(from <= to)) throw new InvalidInputError('"from" nuk mund të jetë pas "to".');
+    return this.#repository.findByCourseAndPeriod(courseId, from, to);
   }
 
   getStudentRecords(studentId) {
-    return this.repository.findByStudent(studentId);
+    return this.#repository.findByStudent(studentId);
   }
 
   async getSessionRecords(sessionId, professorId) {
-    const session = await this.sessions.getSession(sessionId);
-    if (session.professorId !== professorId) throw new ForbiddenError();
-    return this.repository.findBySession(sessionId);
+    await this.#ownSession(sessionId, professorId);
+    return this.#repository.findBySession(sessionId);
   }
+
+  async getSessionRoster(sessionId, professorId) {
+    const session = await this.#ownSession(sessionId, professorId);
+    return this.#repository.findRoster(sessionId, session.courseId);
+  }
+
+  async getFlaggedAttempts(sessionId, professorId) {
+    await this.#ownSession(sessionId, professorId);
+    return this.#repository.findFlaggedAttempts(sessionId);
+  }
+
+  /**
+   * Pre: the actor conducts the session, it is OPEN or CLOSED, the student is enrolled and has no
+   * record yet, the status is PRESENT/LATE/ABSENT and the note has 3–300 characters.
+   * Post: a MANUAL record with the professor and the note; an audit entry.
+   */
+  async markManually(sessionId, studentId, status, note, actor) {
+    const text = AttendanceService.#checkManual(status, note);
+    const session = await this.#ownSession(sessionId, actor.id);
+    if (session.status !== 'OPEN' && session.status !== 'CLOSED') {
+      throw new InvalidStateError('Prezenca shënohet vetëm në një seancë të hapur ose të mbyllur.');
+    }
+    if (!(await this.#repository.isEnrolled(studentId, session.courseId))) {
+      throw new InvalidStateError('Studenti nuk është i regjistruar në këtë lëndë.');
+    }
+    const record = await this.#repository.create({
+      sessionId,
+      studentId,
+      scannedAt: null,
+      status,
+      method: AttendanceMethod.MANUAL,
+      markedById: actor.id,
+      note: text,
+    });
+    if (!record) throw new InvalidStateError('Studenti është shënuar tashmë. Ndryshoni statusin e tij.');
+    await this.#record(actor, AuditAction.ATTENDANCE_MARKED, record.id, { sessionId, studentId, status, note: text });
+    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
+    if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(session, [studentId]);
+    return record;
+  }
+
+  /**
+   * Pre: the actor conducts the record's session, the record is not EXCUSED (that comes from a
+   * justification), the new status differs, and the note has 3–300 characters.
+   * Post: the record has the new status, method MANUAL, the professor and the note; an audit entry
+   * with the old and the new status.
+   */
+  async changeStatus(recordId, status, note, actor) {
+    const text = AttendanceService.#checkManual(status, note);
+    const record = await this.getRecord(recordId);
+    const { sessionId, studentId, status: from } = record;
+    const session = await this.#ownSession(sessionId, actor.id);
+    if (from === AttendanceStatus.EXCUSED) {
+      throw new InvalidStateError('Një mungesë e arsyetuar nuk mund të ndryshohet.');
+    }
+    if (from === status) throw new InvalidStateError('Studenti e ka tashmë këtë status.');
+
+    const updated = await this.#repository.updateManual(recordId, from, {
+      status,
+      method: AttendanceMethod.MANUAL,
+      markedById: actor.id,
+      note: text,
+    });
+    if (!updated) throw new InvalidStateError('Regjistrimi ndryshoi ndërkohë. Rifreskoni listën.');
+    await this.#record(actor, AuditAction.ATTENDANCE_CHANGED, recordId, {
+      sessionId,
+      studentId,
+      from,
+      to: status,
+      note: text,
+    });
+    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
+    if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(session, [studentId]);
+    return updated;
+  }
+
+  resetDevice(studentId) {
+    return this.#repository.deleteDevice(studentId);
+  }
+
+  addAbsencesRecordedListener(listener) {
+    if (typeof listener?.onAbsencesRecorded !== 'function') {
+      throw new InvalidInputError('Dëgjuesi duhet të ketë metodën onAbsencesRecorded.');
+    }
+    // Registering the same listener twice must not notify it twice.
+    if (!this.#absenceListeners.includes(listener)) this.#absenceListeners.push(listener);
+  }
+
+  /**
+   * The browser sends a random id it keeps in localStorage; only its SHA-256 is stored, so the
+   * database never holds the value a browser could replay.
+   * @param {string} deviceId
+   */
+  static hashDevice(deviceId) {
+    return createHash('sha256').update(deviceId).digest('hex');
+  }
+
+  // ---------- helpers ----------
 
   async #sessionForToken(tokenValue) {
     try {
-      return await this.sessions.validateToken(tokenValue);
+      return await this.#sessions.validateToken(tokenValue);
     } catch (err) {
       if (err.name !== 'InvalidTokenError') throw err;
       throw new ScanRejectedError(ScanRejectReason.INVALID_TOKEN);
     }
+  }
+
+  /** Live event for the session's open pages; a publisher failure never breaks the operation. */
+  #publish(sessionId, type, data) {
+    try {
+      this.#events?.publish(sessionTopic(sessionId), type, data);
+    } catch (err) {
+      console.error('Attendance event publish failed:', err);
+    }
+  }
+
+  /** Notifies the listeners one by one; a failing one is logged and does not stop the others. */
+  async #absencesRecorded(session, studentIds) {
+    if (studentIds.length === 0) return;
+    const event = { sessionId: session.id, courseId: session.courseId, studentIds: [...studentIds] };
+    for (const listener of this.#absenceListeners) {
+      try {
+        await listener.onAbsencesRecorded(event);
+      } catch (err) {
+        console.error('AbsencesRecordedListener failed:', err);
+      }
+    }
+  }
+
+  async #ownSession(sessionId, professorId) {
+    const session = await this.#sessions.getSession(sessionId);
+    if (session.professorId !== professorId) throw new ForbiddenError('Nuk jeni profesori i kësaj seance.');
+    return session;
+  }
+
+  /** A failing log write is reported but never changes the answer the student gets. */
+  async #logAttempt({ studentId, sessionId, location, deviceHash, ip, error }) {
+    const rejected = error instanceof ScanRejectedError;
+    try {
+      await this.#repository.logAttempt({
+        studentId,
+        sessionId,
+        result: error ? 'REJECTED' : 'ACCEPTED',
+        reason: rejected ? error.reason : error ? 'ERROR' : null,
+        flagged: rejected && error.flagged,
+        latitude: location?.latitude ?? null,
+        longitude: location?.longitude ?? null,
+        accuracy: location?.accuracy ?? null,
+        distanceMeters: rejected ? (error.details.distanceMeters ?? null) : null,
+        deviceHash,
+        ip,
+      });
+    } catch (logError) {
+      console.error('Scan attempt log write failed:', logError);
+    }
+    // After the write, so the professor's page finds the attempt when it reloads the list.
+    if (rejected && error.flagged && sessionId) {
+      this.#publish(sessionId, SessionEventType.FLAGGED, { studentId, reason: error.reason });
+    }
+  }
+
+  static #checkManual(status, note) {
+    if (!MANUAL_STATUSES.includes(status)) {
+      throw new InvalidInputError('Statusi duhet të jetë PRESENT, LATE ose ABSENT.');
+    }
+    const text = typeof note === 'string' ? note.trim() : '';
+    if (text.length < NOTE_MIN || text.length > NOTE_MAX) {
+      throw new InvalidInputError(`Shkruani një shënim (${NOTE_MIN}–${NOTE_MAX} shkronja) pse e ndryshoni.`);
+    }
+    return text;
+  }
+
+  #record(actor, action, recordId, details) {
+    return this.#audit?.record({
+      action,
+      actorId: actor.id,
+      entityType: 'AttendanceRecord',
+      entityId: recordId,
+      details,
+      ip: actor.ip ?? null,
+    });
   }
 }

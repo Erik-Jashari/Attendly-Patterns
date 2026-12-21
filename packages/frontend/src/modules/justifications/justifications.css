@@ -1,0 +1,117 @@
+/* Justification pages of the student and the professor (classes start with "jf-"). */
+
+.jf-list {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+  display: grid;
+  gap: 12px;
+}
+
+.jf-card {
+  padding: 16px 20px;
+}
+
+.jf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.jf-title {
+  color: var(--text-h);
+}
+
+.jf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.jf-deadline {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.jf-summary {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.jf-reason {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--ubt-blue);
+  background: var(--ubt-blue-soft);
+  border-radius: 4px;
+  white-space: pre-wrap;
+}
+
+.jf-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.jf-comment {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.jf-small {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+.jf-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.jf-form label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.jf-form textarea {
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  resize: vertical;
+}
+
+.jf-hint {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.jf-views {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.jf-decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.jf-decide input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}

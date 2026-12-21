@@ -12,11 +12,15 @@ export class ReportsRoutes {
     const router = Router();
     const professor = AuthGuard.requireRole(UserRole.PROFESSOR);
     const student = AuthGuard.requireRole(UserRole.STUDENT);
+    const admin = AuthGuard.requireRole(UserRole.ADMIN);
 
     router.get('/courses', professor, controller.getMyCourses);
     router.get('/courses/:id', professor, controller.getCourseReport);
     router.get('/courses/:id/export', professor, controller.exportCourseReport);
+    router.get('/courses/:id/trends', professor, controller.getCourseTrends);
+    router.get('/courses/:id/at-risk', professor, controller.getAtRiskStudents);
     router.get('/me', student, controller.getMyOverview);
+    router.get('/university', admin, controller.getUniversityOverview);
     return router;
   }
 }

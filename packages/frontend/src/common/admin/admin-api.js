@@ -1,0 +1,92 @@
+// Calls to /api/admin (administrators only), plus small helpers the admin pages share.
+import { UserRole } from '@attendly/shared';
+import { apiFetch } from '../auth.js';
+
+export const ROLE_LABELS = {
+  [UserRole.STUDENT]: 'Student',
+  [UserRole.PROFESSOR]: 'Profesor',
+  [UserRole.ADMIN]: 'Administrator',
+};
+
+/** Drops empty values, so they are not sent as "?role=". */
+function query(params = {}) {
+  const entries = Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '');
+  return entries.length ? `?${new URLSearchParams(entries)}` : '';
+}
+
+async function request(path, { method = 'GET', body, csv } = {}) {
+  const headers = {};
+  let payload;
+  if (csv !== undefined) {
+    headers['Content-Type'] = 'text/csv';
+    payload = csv;
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await apiFetch(`/api/admin${path}`, { method, headers, body: payload });
+  } catch {
+    throw new Error('Nuk ka lidhje me serverin.');
+  }
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error ?? 'Veprimi dështoi.');
+  return data;
+}
+
+const id = (value) => encodeURIComponent(value);
+
+export const adminApi = {
+  listUsers: (params) => request(`/users${query(params)}`),
+  createUser: (body) => request('/users', { method: 'POST', body }),
+  updateUser: (userId, body) => request(`/users/${id(userId)}`, { method: 'PATCH', body }),
+  setUserActive: (userId, active) => request(`/users/${id(userId)}/${active ? 'activate' : 'deactivate'}`, { method: 'POST' }),
+  resetPassword: (userId) => request(`/users/${id(userId)}/reset-password`, { method: 'POST' }),
+  unlockUser: (userId) => request(`/users/${id(userId)}/unlock`, { method: 'POST' }),
+  resetDevice: (userId) => request(`/users/${id(userId)}/reset-device`, { method: 'POST' }),
+  resetMfa: (userId) => request(`/users/${id(userId)}/reset-mfa`, { method: 'POST' }),
+  unlinkIdentity: (userId, provider) => request(`/users/${id(userId)}/identities/${id(provider)}`, { method: 'DELETE' }),
+  importStudents: (csv, withPasswords) => request(`/users/import${query({ passwords: withPasswords })}`, { method: 'POST', csv }),
+
+  listCourses: () => request('/courses'),
+  createCourse: (body) => request('/courses', { method: 'POST', body }),
+  updateCourse: (courseId, body) => request(`/courses/${id(courseId)}`, { method: 'PATCH', body }),
+  listEnrollments: (courseId) => request(`/courses/${id(courseId)}/enrollments`),
+  enroll: (courseId, identifiers) => request(`/courses/${id(courseId)}/enrollments`, { method: 'POST', body: { identifiers } }),
+  importEnrollments: (courseId, csv) => request(`/courses/${id(courseId)}/enrollments/import`, { method: 'POST', csv }),
+  dropStudent: (courseId, studentId) => request(`/courses/${id(courseId)}/enrollments/${id(studentId)}`, { method: 'DELETE' }),
+
+  listRooms: () => request('/rooms'),
+  saveRoom: (roomId, body) => request(roomId ? `/rooms/${id(roomId)}` : '/rooms', { method: roomId ? 'PUT' : 'POST', body }),
+  deleteRoom: (roomId) => request(`/rooms/${id(roomId)}`, { method: 'DELETE' }),
+
+  listSemesters: () => request('/semesters'),
+  saveSemester: (semesterId, body) =>
+    request(semesterId ? `/semesters/${id(semesterId)}` : '/semesters', { method: semesterId ? 'PUT' : 'POST', body }),
+  deleteSemester: (semesterId) => request(`/semesters/${id(semesterId)}`, { method: 'DELETE' }),
+
+  searchAudit: (params) => request(`/audit${query(params)}`),
+};
+
+/** Lets the browser save `text` as a file (e.g. the temporary passwords of an import). */
+export function downloadText(filename, text, type = 'text/csv') {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: filename });
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** "2026-12-19T10:00:00Z" → "19.12.2026 11:00" (local time; browsers lack a full Albanian locale). */
+export function formatDateTime(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** A DATE column ("2026-10-01T00:00:00.000Z") as "2026-10-01". */
+export function isoDay(value) {
+  return value ? String(value).slice(0, 10) : '';
+}

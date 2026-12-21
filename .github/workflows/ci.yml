@@ -1,0 +1,27 @@
+# Every push and pull request: install, generate the Prisma client, lint (incl. the layer rules),
+# run the backend tests and build the frontend.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # The tests use in-memory fakes; these only satisfy env.js and prisma.config.js.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      JWT_SECRET: ci-secret-that-is-only-used-in-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run lint
+      - run: npm test -w @attendly/backend
+      - run: npm run build -w @attendly/frontend

@@ -1,52 +1,192 @@
-import { AttendanceStatus } from '@attendly/shared';
-import { useEffect, useState } from 'react';
-import { getSessionRecords } from './attendance-api.js';
+import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, SessionEventType } from '@attendly/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
+import { changeRecord, getSessionRoster, markStudent } from './attendance-api.js';
+import FlaggedAttemptsPanel from './FlaggedAttemptsPanel.jsx';
+import './LiveAttendanceList.css';
 
-const POLL_MS = 2000;
+/** Several changes close together (e.g. a class scanning at once) cause one reload. */
+const RELOAD_DELAY_MS = 250;
 
-const STATUS_TEXT = { [AttendanceStatus.PRESENT]: 'Prezent', [AttendanceStatus.LATE]: 'Vonë' };
+const STATUS_TEXT = {
+  [AttendanceStatus.PRESENT]: 'Prezent',
+  [AttendanceStatus.LATE]: 'Vonë',
+  [AttendanceStatus.ABSENT]: 'Mungon',
+  [AttendanceStatus.EXCUSED]: 'I arsyetuar',
+};
+const STATUS_BADGE = {
+  [AttendanceStatus.PRESENT]: 'badge-ok',
+  [AttendanceStatus.LATE]: 'badge-warn',
+  [AttendanceStatus.ABSENT]: 'badge-danger',
+  [AttendanceStatus.EXCUSED]: 'badge-info',
+};
+const isMarked = (record) => record?.status === AttendanceStatus.PRESENT || record?.status === AttendanceStatus.LATE;
 
-/** Who has been marked so far in an open session, by QR scan or typed code. */
-export default function LiveAttendanceList({ sessionId }) {
-  const [records, setRecords] = useState(null);
+function formatTime(value) {
+  const d = new Date(value);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** How the record was made, e.g. "09:04" for a scan or "me dorë: Telefoni pa bateri". */
+function origin(record) {
+  if (record.method === AttendanceMethod.MANUAL) return `me dorë${record.note ? `: ${record.note}` : ''}`;
+  if (record.method === AttendanceMethod.SYSTEM) return 'pa skanim';
+  return record.scannedAt ? formatTime(record.scannedAt) : '';
+}
+
+/**
+ * The students of a session for its professor: who has been marked (QR scan or by hand), who not yet,
+ * and the scan attempts that look like cheating. The professor can mark a student or change a status;
+ * both need a note and are recorded in the audit log.
+ * The list reloads when the server reports a change (live events), not on a timer.
+ * `onCountChange(n)` (optional) gets the number of marked students after every reload,
+ * e.g. for the live counter of the projector view.
+ */
+export default function LiveAttendanceList({ sessionId, onCountChange }) {
+  const [roster, setRoster] = useState(null);
   const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(null); // studentId of the open editor
 
-  useEffect(() => {
-    let cancelled = false;
-    async function poll() {
-      try {
-        const list = await getSessionRecords(sessionId);
-        if (cancelled) return;
-        setRecords(list);
-        setError(null);
-      } catch (err) {
-        if (!cancelled) setError(err.message);
-      }
+  const load = useCallback(async () => {
+    try {
+      setRoster(await getSessionRoster(sessionId));
+      setError(null);
+    } catch (err) {
+      setError(err.message);
     }
-    poll();
-    const timer = setInterval(poll, POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
   }, [sessionId]);
 
-  // Absences only appear once the session closes, so they are left out of this list.
-  const marked = records?.filter((r) => STATUS_TEXT[r.status]) ?? [];
+  const reloadTimer = useRef(null);
+  useEffect(() => () => clearTimeout(reloadTimer.current), []);
+  function reloadSoon() {
+    clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(load, RELOAD_DELAY_MS);
+  }
+
+  useSessionEvents(sessionId, {
+    onConnected: load, // first load, and after a reconnect (changes may have been missed)
+    onEvent: (type) => {
+      if (type === SessionEventType.ATTENDANCE) reloadSoon();
+    },
+    onError: setError,
+  });
+
+  const marked = roster?.filter((row) => isMarked(row.record)) ?? [];
+  const others = roster?.filter((row) => row.record && !isMarked(row.record)) ?? [];
+  const unmarked = roster?.filter((row) => !row.record) ?? [];
+  const markedCount = marked.length;
+
+  useEffect(() => {
+    if (roster) onCountChange?.(markedCount);
+  }, [roster, markedCount, onCountChange]);
+
+  async function save(row, status, note) {
+    if (row.record) await changeRecord(row.record.id, status, note);
+    else await markStudent(sessionId, row.student.id, status, note);
+    setEditing(null);
+    await load();
+  }
+
+  const renderRow = (row) => (
+    <li key={row.student.id} className="la-row">
+      <div className="la-name">
+        {row.student.firstName} {row.student.lastName}
+        {row.record && (
+          <span className="muted la-origin">
+            {' · '}
+            {origin(row.record)}
+          </span>
+        )}
+      </div>
+      <div className="la-actions">
+        {row.record && <span className={`badge ${STATUS_BADGE[row.record.status]}`}>{STATUS_TEXT[row.record.status]}</span>}
+        {row.record?.status !== AttendanceStatus.EXCUSED && editing !== row.student.id && (
+          <button type="button" className="btn-secondary la-small" onClick={() => setEditing(row.student.id)}>
+            {row.record ? 'Ndrysho' : 'Shëno'}
+          </button>
+        )}
+      </div>
+      {editing === row.student.id && (
+        <RecordEditor row={row} onSave={(status, note) => save(row, status, note)} onCancel={() => setEditing(null)} />
+      )}
+    </li>
+  );
 
   return (
-    <div>
-      <h3>Të shënuar: {marked.length}</h3>
-      {error && <p style={{ color: 'crimson' }}>{error}</p>}
-      {records && marked.length === 0 && <p>Ende nuk ka skanuar asnjë student.</p>}
-      <ul style={{ listStyle: 'none', padding: 0 }}>
-        {marked.map((r) => (
-          <li key={r.id}>
-            {r.student.firstName} {r.student.lastName} · {STATUS_TEXT[r.status]} ·{' '}
-            {new Date(r.scannedAt).toLocaleTimeString('sq-AL', { hour: '2-digit', minute: '2-digit', hour12: false })}
-          </li>
-        ))}
-      </ul>
+    <div className="la">
+      <h3>
+        Të shënuar: {markedCount}
+        {roster && <span className="muted"> / {roster.length}</span>}
+      </h3>
+      {error && <p className="alert alert-error">{error}</p>}
+      {roster && markedCount === 0 && <p className="muted">Ende nuk ka skanuar asnjë student.</p>}
+      <ul className="la-list">{marked.map(renderRow)}</ul>
+
+      {others.length > 0 && (
+        <>
+          <h4 className="la-heading">Mungesa</h4>
+          <ul className="la-list">{others.map(renderRow)}</ul>
+        </>
+      )}
+
+      {unmarked.length > 0 && (
+        <details className="la-unmarked">
+          <summary>Pa shënuar ({unmarked.length})</summary>
+          <ul className="la-list">{unmarked.map(renderRow)}</ul>
+        </details>
+      )}
+
+      <FlaggedAttemptsPanel sessionId={sessionId} />
     </div>
+  );
+}
+
+/** Status + required note for a manual mark or change. */
+function RecordEditor({ row, onSave, onCancel }) {
+  const current = row.record?.status;
+  const choices = MANUAL_STATUSES.filter((s) => s !== current);
+  const [status, setStatus] = useState(choices[0]);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(status, note.trim());
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="la-editor" onSubmit={handleSubmit}>
+      <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Statusi">
+        {choices.map((s) => (
+          <option key={s} value={s}>
+            {STATUS_TEXT[s]}
+          </option>
+        ))}
+      </select>
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Shënim (i detyrueshëm), p.sh. telefoni pa bateri"
+        aria-label="Shënim"
+        minLength={3}
+        maxLength={300}
+        required
+      />
+      <button type="submit" className="btn-ok la-small" disabled={busy || note.trim().length < 3}>
+        Ruaj
+      </button>
+      <button type="button" className="btn-secondary la-small" onClick={onCancel} disabled={busy}>
+        Anulo
+      </button>
+      {error && <p className="alert alert-error la-editor-error">{error}</p>}
+    </form>
   );
 }

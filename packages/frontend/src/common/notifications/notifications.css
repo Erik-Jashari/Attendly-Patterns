@@ -1,0 +1,138 @@
+/* The notification bell in the header (classes start with "nb-"). */
+
+.nb {
+  position: relative;
+}
+
+.app-user .nb-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+}
+
+.nb-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.nb-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(520px, 75vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(17, 45, 78, 0.18);
+}
+
+.nb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-h);
+}
+
+.app-user .nb-link,
+.nb-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--ubt-link);
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.app-user .nb-link:hover:not(:disabled) {
+  background: none;
+}
+
+.nb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.app-user .nb-item,
+.nb-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.app-user .nb-item:hover:not(:disabled) {
+  background: var(--ubt-blue-soft);
+  border-color: var(--border);
+}
+
+.nb-unread {
+  box-shadow: inset 3px 0 0 var(--ubt-blue);
+}
+
+.app-user .nb-unread {
+  background: #f4f6fb;
+}
+
+.nb-title {
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.nb-unread .nb-title::after {
+  content: ' •';
+  color: var(--ubt-blue);
+}
+
+.nb-body {
+  color: var(--text);
+}
+
+.nb-when {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.nb-empty,
+.nb-error {
+  margin: 12px 14px;
+}
+
+.nb-pref {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text);
+}

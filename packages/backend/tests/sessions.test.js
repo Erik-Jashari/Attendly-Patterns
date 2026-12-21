@@ -8,10 +8,12 @@ import { InvalidTokenError } from '../src/business/sessions/InvalidTokenError.js
 import { ISessionsService } from '../src/business/sessions/ISessionsService.js';
 import { QrToken } from '../src/business/sessions/QrToken.js';
 import { QrTokenFactory } from '../src/business/sessions/QrTokenFactory.js';
+import { SessionCancelledListener } from '../src/business/sessions/SessionCancelledListener.js';
 import { SessionClosedListener } from '../src/business/sessions/SessionClosedListener.js';
 import { SessionScheduler } from '../src/business/sessions/SessionScheduler.js';
 import { SessionsService } from '../src/business/sessions/SessionsService.js';
 import { SessionStatus } from '../src/business/sessions/SessionStatus.js';
+import { TimetableSessionFactory } from '../src/business/sessions/TimetableSessionFactory.js';
 import { DomainError } from '../src/common/errors/domain-errors.js';
 
 const START = new Date('2026-12-10T09:00:00Z');
@@ -27,11 +29,13 @@ function makeSession(overrides = {}) {
     date: new Date('2026-12-10'),
     startTime: START,
     endTime: END,
-    room: 'A-101',
+    roomId: 'r1',
     status: SessionStatus.SCHEDULED,
     ...overrides,
   });
 }
+
+const SECRET = 'test-signing-secret-0123456789';
 
 const makeToken = () =>
   new QrToken({ id: 't1', sessionId: 's1', value: 'abc', createdAt: T0, lifetime: 30 });
@@ -113,7 +117,7 @@ test('InvalidTokenError is a DomainError that attendance recognises by name', ()
 // ---------- QrTokenFactory ----------
 
 test('QrTokenFactory: new unsaved token with createdAt = now and lifetime 30', () => {
-  const token = new QrTokenFactory(() => T0).create('s1');
+  const token = new QrTokenFactory(SECRET, () => T0).create('s1');
   assert.ok(token instanceof QrToken);
   assert.equal(token.id, undefined);
   assert.equal(token.sessionId, 's1');
@@ -121,15 +125,15 @@ test('QrTokenFactory: new unsaved token with createdAt = now and lifetime 30', (
   assert.equal(token.lifetime, 30);
 });
 
-test('QrTokenFactory: 128-bit base64url values (22 characters), all different', () => {
-  const factory = new QrTokenFactory();
+test('QrTokenFactory: signed values <128 random bits>.<128-bit HMAC>, all different', () => {
+  const factory = new QrTokenFactory(SECRET);
   const values = Array.from({ length: 1000 }, () => factory.create('s1').value);
-  for (const value of values) assert.match(value, /^[A-Za-z0-9_-]{22}$/);
+  for (const value of values) assert.match(value, /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/);
   assert.equal(new Set(values).size, values.length);
 });
 
 test('QrTokenFactory: a session id is required', () => {
-  assert.throws(() => new QrTokenFactory().create(''), { name: 'InvalidInputError' });
+  assert.throws(() => new QrTokenFactory(SECRET).create(''), { name: 'InvalidInputError' });
 });
 
 // ---------- interfaces ----------
@@ -143,10 +147,21 @@ test('interfaces: every operation throws Not implemented', () => {
     'getSession',
     'getSessionsForProfessor',
     'addSessionClosedListener',
+    'cancelSession',
+    'extendSession',
+    'listSessions',
+    'createSession',
+    'listTimetable',
+    'saveTimetableSlot',
+    'deleteTimetableSlot',
+    'generateFromTimetable',
+    'addSessionCancelledListener',
+    'getOwnSession',
   ];
   const service = new ISessionsService();
   for (const op of operations) assert.throws(() => service[op](), /Not implemented/);
   assert.throws(() => new SessionClosedListener().onSessionClosed('s1'), /Not implemented/);
+  assert.throws(() => new SessionCancelledListener().onSessionCancelled(makeSession()), /Not implemented/);
 });
 
 // ---------- SessionsService ----------
@@ -173,12 +188,94 @@ class FakeSessionsRepository {
   async findOpen() {
     return [...this.sessions.values()].filter((s) => s.status === SessionStatus.OPEN);
   }
-  async updateStatusIf(id, from, to) {
+  async updateStatusIf(id, from, to, extra = {}) {
     // Check and change without await in between, like the single UPDATE in the database.
     const row = this.sessions.get(id);
     if (row?.status !== from) return false;
-    this.sessions.set(id, { ...row, status: to });
+    this.sessions.set(id, { ...row, ...extra, status: to });
     return true;
+  }
+  async updateIf(id, status, data) {
+    const row = this.sessions.get(id);
+    if (row?.status !== status) return false;
+    this.sessions.set(id, { ...row, ...data });
+    return true;
+  }
+  async findBetween({ courseId, from, to }) {
+    return [...this.sessions.values()].filter(
+      (s) => s.date >= from && s.date <= to && (!courseId || s.courseId === courseId),
+    );
+  }
+  async createSession(data) {
+    const row = { id: `new${this.sessions.size + 1}`, status: SessionStatus.SCHEDULED, ...data };
+    this.sessions.set(row.id, row);
+    return row;
+  }
+  async createSessions(rows) {
+    let count = 0;
+    for (const data of rows) {
+      const duplicate = [...this.sessions.values()].some(
+        (s) => s.timetableSlotId === data.timetableSlotId && s.date.getTime() === data.date.getTime(),
+      );
+      if (duplicate) continue;
+      await this.createSession(data);
+      count++;
+    }
+    return count;
+  }
+  async deleteScheduledOfSlot(slotId, fromDate) {
+    let count = 0;
+    for (const [id, s] of this.sessions) {
+      if (s.timetableSlotId === slotId && s.status === SessionStatus.SCHEDULED && s.date >= fromDate) {
+        this.sessions.delete(id);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  courses = new Map();
+  rooms = new Map();
+  semesters = new Map();
+  slots = new Map();
+  async findCourse(id) {
+    return this.courses.get(id) ?? null;
+  }
+  async findRoom(id) {
+    return this.rooms.get(id) ?? null;
+  }
+  async findSemester(id) {
+    return this.semesters.get(id) ?? null;
+  }
+  #withNames(slot) {
+    const course = this.courses.get(slot.courseId);
+    return {
+      ...slot,
+      course: { code: course.code, name: course.code, lateAfterMinutes: course.lateAfterMinutes },
+      professor: { firstName: 'Prof', lastName: slot.professorId, title: null },
+      room: { name: this.rooms.get(slot.roomId).name },
+    };
+  }
+  async findSlots(semesterId) {
+    return [...this.slots.values()].filter((s) => s.semesterId === semesterId).map((s) => this.#withNames(s));
+  }
+  async findSlot(id) {
+    return this.slots.has(id) ? this.#withNames(this.slots.get(id)) : null;
+  }
+  async findSlotsOnWeekday(semesterId, weekday) {
+    return (await this.findSlots(semesterId)).filter((s) => s.weekday === weekday);
+  }
+  async createSlot(data) {
+    const slot = { id: `slot${this.slots.size + 1}`, ...data };
+    this.slots.set(slot.id, slot);
+    return this.#withNames(slot);
+  }
+  async updateSlot(id, data) {
+    this.slots.set(id, { ...this.slots.get(id), ...data });
+    return this.#withNames(this.slots.get(id));
+  }
+  async deleteSlot(id) {
+    this.slots.delete(id);
   }
   async saveToken(sessionId, value, createdAt, lifetime) {
     const row = { id: `t${this.tokens.length + 1}`, sessionId, value, createdAt, lifetime };
@@ -189,18 +286,20 @@ class FakeSessionsRepository {
     const own = this.tokens.filter((t) => t.sessionId === sessionId);
     return own.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
   }
+  tokenLookups = 0;
   async findTokenByValue(value) {
+    this.tokenLookups++;
     const token = this.tokens.find((t) => t.value === value);
     return token ? { ...token, session: this.sessions.get(token.sessionId) } : null;
   }
 }
 
 /** Service with a fake repository and a clock the test can move: `clock.now = ...`. */
-function setupService({ at = T0 } = {}) {
+function setupService({ at = T0, events = null } = {}) {
   const clock = { now: at };
   const now = () => clock.now;
   const repository = new FakeSessionsRepository();
-  const service = new SessionsService(repository, new QrTokenFactory(now), now);
+  const service = new SessionsService({ repository, tokenFactory: new QrTokenFactory(SECRET, now), events, now });
   return { service, repository, clock };
 }
 
@@ -318,17 +417,20 @@ test('getCurrentToken: same token for 30 s, then a new one; old tokens are kept'
 
 test('the lifetime given by QrTokenFactory is the one that is saved', async () => {
   const repository = new FakeSessionsRepository();
-  const factory = new QrTokenFactory(() => T0);
+  const factory = new QrTokenFactory(SECRET, () => T0);
   const create = factory.create.bind(factory);
   factory.create = (sessionId) => new QrToken({ ...create(sessionId), lifetime: 60 });
-  const service = new SessionsService(repository, factory, () => T0);
+  const service = new SessionsService({ repository, tokenFactory: factory, now: () => T0 });
   repository.addSession();
 
   await service.openSession('s1', 'p1');
   assert.equal(repository.tokens[0].lifetime, 60);
   // Still valid after 45 s, because it lives 60 s.
-  const token = await new SessionsService(repository, factory, () => secondsAfter(T0, 45))
-    .getCurrentToken('s1');
+  const token = await new SessionsService({
+    repository,
+    tokenFactory: factory,
+    now: () => secondsAfter(T0, 45),
+  }).getCurrentToken('s1');
   assert.equal(token.value, repository.tokens[0].value);
 });
 
@@ -585,4 +687,384 @@ test('SessionScheduler + SessionsService: an expired session gets closed by the 
   assert.equal(repository.sessions.get('s1').status, SessionStatus.CLOSED);
   assert.deepEqual(listener.closed, ['s1']);
   scheduler.stop();
+});
+
+// ---------- State pattern ----------
+
+const stateOf = (status) => makeSession({ status }).state;
+
+test('State: SCHEDULED may open, cancel and extend, not close', () => {
+  const session = makeSession();
+  assert.equal(session.state.open(session, T0), SessionStatus.OPEN);
+  assert.equal(session.state.cancel(session), SessionStatus.CANCELLED);
+  assert.equal(session.state.extend(session), SessionStatus.SCHEDULED);
+  assert.throws(() => session.state.close(session), { name: 'InvalidStateError' });
+  assert.throws(() => session.state.open(session, secondsAfter(END, 1)), { name: 'InvalidStateError' });
+});
+
+test('State: OPEN may close and extend, not open or cancel; only OPEN accepts scans', () => {
+  const open = stateOf(SessionStatus.OPEN);
+  assert.equal(open.close(), SessionStatus.CLOSED);
+  assert.equal(open.extend(), SessionStatus.OPEN);
+  assert.throws(() => open.open(makeSession(), T0), { name: 'InvalidStateError' });
+  assert.throws(() => open.cancel(), { name: 'InvalidStateError' });
+  for (const status of Object.values(SessionStatus)) {
+    assert.equal(stateOf(status).acceptsScans(), status === SessionStatus.OPEN);
+  }
+});
+
+test('State: CLOSED and CANCELLED are final', () => {
+  for (const status of [SessionStatus.CLOSED, SessionStatus.CANCELLED]) {
+    const session = makeSession({ status });
+    for (const move of ['open', 'close', 'cancel', 'extend']) {
+      assert.throws(() => session.state[move](session, T0), { name: 'InvalidStateError' }, `${status}.${move}`);
+    }
+  }
+});
+
+test('ClassSession: an unknown status is refused; lateAfter uses lateAfterMinutes', () => {
+  assert.throws(() => makeSession({ status: 'PAUSED' }), RangeError);
+  assert.deepEqual(makeSession({ lateAfterMinutes: 10 }).lateAfter(), secondsAfter(START, 600));
+});
+
+test('ClassSession.fromRecord keeps the room position and radius for the geofence check', () => {
+  const session = ClassSession.fromRecord({
+    ...makeSession(),
+    room: { id: 'r1', name: 'A1', building: 'A', latitude: 42.6, longitude: 21.1, radiusMeters: 60, capacity: 40 },
+  });
+  assert.deepEqual(session.room, { id: 'r1', name: 'A1', building: 'A', latitude: 42.6, longitude: 21.1, radiusMeters: 60 });
+});
+
+// ---------- signed QR tokens ----------
+
+test('QrTokenFactory: isAuthentic accepts its own values only', () => {
+  const factory = new QrTokenFactory(SECRET);
+  const { value } = factory.create('s1');
+  assert.equal(factory.isAuthentic(value), true);
+
+  const [random, signature] = value.split('.');
+  const flipped = signature[0] === 'A' ? `B${signature.slice(1)}` : `A${signature.slice(1)}`;
+  assert.equal(factory.isAuthentic(`${random}.${flipped}`), false);
+  assert.equal(new QrTokenFactory('another-secret-0123456789').isAuthentic(value), false);
+  for (const bad of ['', 'forged', random, `${value}x`, null, 42]) assert.equal(factory.isAuthentic(bad), false);
+});
+
+test('QrTokenFactory: a short or missing secret is refused', () => {
+  assert.throws(() => new QrTokenFactory(), /signing secret/);
+  assert.throws(() => new QrTokenFactory('short'), /signing secret/);
+});
+
+test('validateToken: a value without a valid signature never reaches the database', async () => {
+  const { service, repository } = await openedService();
+  const other = new QrTokenFactory('another-secret-0123456789').create('s1').value;
+  for (const value of ['forged', other, '', undefined]) {
+    await assert.rejects(service.validateToken(value), { name: 'InvalidTokenError' });
+  }
+  assert.equal(repository.tokenLookups, 0);
+});
+
+test('openSession saves openedAt and closeSession saves closedAt', async () => {
+  const { service, repository, clock } = await openedService();
+  assert.equal(repository.sessions.get('s1').openedAt, T0);
+  clock.now = secondsAfter(T0, 600);
+  await service.closeSession('s1', 'p1');
+  assert.equal(repository.sessions.get('s1').closedAt, clock.now);
+});
+
+// ---------- cancel + extend ----------
+
+const ADMIN = { id: 'admin1', role: 'ADMIN' };
+const PROFESSOR = { id: 'p1', role: 'PROFESSOR' };
+
+const cancelRecorder = () => ({
+  cancelled: [],
+  onSessionCancelled(session) {
+    this.cancelled.push(session);
+  },
+});
+
+test('cancelSession: SCHEDULED → CANCELLED with the reason; listeners get the session once', async () => {
+  const { service, repository } = setupService();
+  repository.addSession();
+  const listener = cancelRecorder();
+  service.addSessionCancelledListener(listener);
+  service.addSessionCancelledListener(listener);
+
+  const session = await service.cancelSession('s1', PROFESSOR, '  Profesori është i sëmurë  ');
+  assert.equal(session.status, SessionStatus.CANCELLED);
+  assert.equal(session.cancelReason, 'Profesori është i sëmurë');
+  assert.equal(repository.sessions.get('s1').status, SessionStatus.CANCELLED);
+  assert.equal(listener.cancelled.length, 1);
+  assert.equal(listener.cancelled[0].id, 's1');
+  await assert.rejects(service.openSession('s1', 'p1'), { name: 'InvalidStateError' });
+});
+
+test('cancelSession: the admin may cancel any session, another professor may not', async () => {
+  const { service, repository } = setupService();
+  repository.addSession();
+  await assert.rejects(service.cancelSession('s1', { id: 'p2', role: 'PROFESSOR' }, 'Arsye'), {
+    name: 'ForbiddenError',
+  });
+  assert.equal((await service.cancelSession('s1', ADMIN, 'Salla në rinovim')).status, SessionStatus.CANCELLED);
+});
+
+test('cancelSession: an OPEN session or a missing reason is refused', async () => {
+  const { service } = await openedService();
+  await assert.rejects(service.cancelSession('s1', PROFESSOR, 'Arsye'), { name: 'InvalidStateError' });
+  await assert.rejects(service.cancelSession('s1', PROFESSOR, ' a '), { name: 'InvalidInputError' });
+  await assert.rejects(service.cancelSession('s1', PROFESSOR, undefined), { name: 'InvalidInputError' });
+});
+
+test('cancelSession: two concurrent cancels, one wins, listeners notified once', async () => {
+  const { service, repository } = setupService();
+  repository.addSession();
+  const listener = cancelRecorder();
+  service.addSessionCancelledListener(listener);
+  const results = await Promise.allSettled([
+    service.cancelSession('s1', PROFESSOR, 'Arsye 1'),
+    service.cancelSession('s1', ADMIN, 'Arsye 2'),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(listener.cancelled.length, 1);
+});
+
+test('extendSession: moves endTime later for SCHEDULED and OPEN sessions', async () => {
+  const { service, repository } = await openedService();
+  const session = await service.extendSession('s1', 'p1', 15);
+  assert.deepEqual(session.endTime, secondsAfter(END, 900));
+  assert.deepEqual(repository.sessions.get('s1').endTime, secondsAfter(END, 900));
+  assert.equal(session.status, SessionStatus.OPEN);
+});
+
+test('extendSession: minutes outside 5–120, another professor, or a final session are refused', async () => {
+  const { service, repository } = await openedService();
+  for (const minutes of [4, 121, 7.5, '10']) {
+    await assert.rejects(service.extendSession('s1', 'p1', minutes), { name: 'InvalidInputError' });
+  }
+  await assert.rejects(service.extendSession('s1', 'p2', 10), { name: 'ForbiddenError' });
+  repository.addSession({ id: 'closed', status: SessionStatus.CLOSED });
+  await assert.rejects(service.extendSession('closed', 'p1', 10), { name: 'InvalidStateError' });
+});
+
+// ---------- timetable ----------
+
+const day = (iso) => new Date(`${iso}T00:00:00Z`);
+const SEMESTER = { id: 'sem1', name: 'Test', startDate: day('2026-10-05'), endDate: day('2026-10-18'), holidays: [day('2026-10-12')] };
+const slot = (overrides = {}) => ({
+  id: 'slot1',
+  courseId: 'k1',
+  professorId: 'p1',
+  roomId: 'r1',
+  weekday: 3,
+  startTime: '10:00',
+  endTime: '11:30',
+  lateAfterMinutes: 10,
+  ...overrides,
+});
+
+test('TimetableSessionFactory: one session per matching weekday, holidays skipped', () => {
+  const factory = new TimetableSessionFactory();
+  const sessions = factory.create(SEMESTER, [slot(), slot({ id: 'slot2', weekday: 1 })], day('2026-10-01'));
+  assert.deepEqual(
+    sessions.map((s) => `${s.timetableSlotId} ${TimetableSessionFactory.dayKey(s.date)}`),
+    ['slot2 2026-10-05', 'slot1 2026-10-07', 'slot1 2026-10-14'],
+  ); // ordered by date; Monday 12 October is a holiday
+  const first = sessions.find((s) => s.timetableSlotId === 'slot1');
+  assert.deepEqual(first.startTime, new Date(2026, 9, 7, 10, 0)); // local time
+  assert.deepEqual(first.endTime, new Date(2026, 9, 7, 11, 30));
+  assert.equal(first.lateAfterMinutes, 10);
+});
+
+test('TimetableSessionFactory: nothing before `from`, a Sunday slot uses ISO weekday 7', () => {
+  const factory = new TimetableSessionFactory();
+  const later = factory.create(SEMESTER, [slot()], day('2026-10-10'));
+  assert.deepEqual(later.map((s) => TimetableSessionFactory.dayKey(s.date)), ['2026-10-14']);
+  const sunday = factory.create(SEMESTER, [slot({ weekday: 7 })], day('2026-10-01'));
+  assert.deepEqual(sunday.map((s) => TimetableSessionFactory.dayKey(s.date)), ['2026-10-11', '2026-10-18']);
+});
+
+/** A service whose "today" is 1 October 2026, with one course, two rooms and the semester. */
+function timetableService() {
+  const setup = setupService({ at: new Date(2026, 9, 1, 8, 0) });
+  const { repository } = setup;
+  repository.semesters.set('sem1', SEMESTER);
+  repository.courses.set('k1', { id: 'k1', code: 'DEV101', semesterId: 'sem1', lateAfterMinutes: 10, professors: [{ id: 'p1' }] });
+  repository.courses.set('k2', { id: 'k2', code: 'DEV102', semesterId: 'sem1', lateAfterMinutes: 15, professors: [{ id: 'p2' }, { id: 'p1' }] });
+  repository.courses.set('old', { id: 'old', code: 'OLD1', semesterId: 'sem0', lateAfterMinutes: 15, professors: [{ id: 'p1' }] });
+  repository.rooms.set('r1', { id: 'r1', name: 'A1' });
+  repository.rooms.set('r2', { id: 'r2', name: 'B2' });
+  return setup;
+}
+
+const slotInput = (overrides = {}) => ({
+  courseId: 'k1',
+  professorId: 'p1',
+  roomId: 'r1',
+  weekday: 3,
+  startTime: '10:00',
+  endTime: '11:30',
+  ...overrides,
+});
+
+test('generateFromTimetable: creates the sessions once; running it again creates nothing', async () => {
+  const { service, repository } = timetableService();
+  await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
+
+  assert.deepEqual(await service.generateFromTimetable(ADMIN, 'sem1'), { created: 2, skipped: 0 });
+  assert.deepEqual(await service.generateFromTimetable(ADMIN, 'sem1'), { created: 0, skipped: 2 });
+  const sessions = [...repository.sessions.values()];
+  assert.equal(sessions.length, 2);
+  assert.ok(sessions.every((s) => s.lateAfterMinutes === 10 && s.roomId === 'r1'));
+  await assert.rejects(service.generateFromTimetable(ADMIN, 'missing'), { name: 'NotFoundError' });
+});
+
+test('saveTimetableSlot: a room or professor that is busy at that time is refused', async () => {
+  const { service } = timetableService();
+  await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
+
+  await assert.rejects(
+    service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput({ courseId: 'k2', professorId: 'p2', startTime: '11:00', endTime: '12:00' })),
+    { name: 'InvalidStateError', message: /Salla A1/ },
+  );
+  await assert.rejects(
+    service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput({ courseId: 'k2', roomId: 'r2', startTime: '09:00', endTime: '10:30' })),
+    { name: 'InvalidStateError', message: /Profesori/ },
+  );
+  // Back to back in the same room, or the same time on another day, is fine.
+  await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput({ courseId: 'k2', professorId: 'p2', startTime: '11:30', endTime: '13:00' }));
+  await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput({ weekday: 4 }));
+});
+
+test('saveTimetableSlot: course outside the semester, wrong professor, bad day or time', async () => {
+  const { service } = timetableService();
+  const bad = [
+    [slotInput({ courseId: 'old' }), 'InvalidInputError'],
+    [slotInput({ professorId: 'p2' }), 'InvalidInputError'],
+    [slotInput({ weekday: 0 }), 'InvalidInputError'],
+    [slotInput({ startTime: '11:30', endTime: '10:00' }), 'InvalidInputError'],
+    [slotInput({ startTime: '25:00' }), 'InvalidInputError'],
+    [slotInput({ roomId: 'nowhere' }), 'NotFoundError'],
+  ];
+  for (const [input, name] of bad) {
+    await assert.rejects(service.saveTimetableSlot(ADMIN, null, 'sem1', input), { name }, JSON.stringify(input));
+  }
+  await assert.rejects(service.saveTimetableSlot(ADMIN, null, 'missing', slotInput()), { name: 'NotFoundError' });
+});
+
+test('saveTimetableSlot: changing a slot moves its future generated sessions', async () => {
+  const { service, repository } = timetableService();
+  const saved = await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
+  assert.equal(saved.roomName, 'A1');
+  assert.equal(saved.courseCode, 'DEV101');
+  await service.generateFromTimetable(ADMIN, 'sem1');
+
+  await service.saveTimetableSlot(ADMIN, saved.id, null, slotInput({ weekday: 1, roomId: 'r2' }));
+  const dates = [...repository.sessions.values()].map((s) => `${TimetableSessionFactory.dayKey(s.date)} ${s.roomId}`);
+  assert.deepEqual(dates, ['2026-10-05 r2']); // the 12th is a holiday
+});
+
+test('deleteTimetableSlot: removes future SCHEDULED sessions, keeps sessions that took place', async () => {
+  const { service, repository } = timetableService();
+  const saved = await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
+  await service.generateFromTimetable(ADMIN, 'sem1');
+  const [first] = [...repository.sessions.values()];
+  repository.sessions.set(first.id, { ...first, status: SessionStatus.CLOSED });
+
+  assert.deepEqual(await service.deleteTimetableSlot(ADMIN, saved.id), { removedSessions: 1 });
+  assert.equal(repository.sessions.size, 1);
+  assert.deepEqual(await service.listTimetable('sem1'), []);
+  await assert.rejects(service.deleteTimetableSlot(ADMIN, saved.id), { name: 'NotFoundError' });
+});
+
+test('createSession: a one-off session with the course late tolerance', async () => {
+  const { service } = timetableService();
+  const session = await service.createSession(ADMIN, {
+    courseId: 'k2',
+    professorId: 'p2',
+    roomId: 'r2',
+    date: '2026-10-03',
+    startTime: '14:00',
+    endTime: '15:00',
+  });
+  assert.ok(session instanceof ClassSession);
+  assert.equal(session.status, SessionStatus.SCHEDULED);
+  assert.equal(session.lateAfterMinutes, 15);
+  assert.deepEqual(session.startTime, new Date(2026, 9, 3, 14, 0));
+
+  const past = { courseId: 'k2', professorId: 'p2', roomId: 'r2', date: '2026-09-30', startTime: '14:00', endTime: '15:00' };
+  await assert.rejects(service.createSession(ADMIN, past), { name: 'InvalidInputError' });
+  await assert.rejects(service.createSession(ADMIN, { ...past, date: '2026-10-03', roomId: 'x' }), { name: 'NotFoundError' });
+  await assert.rejects(service.createSession(ADMIN, { ...past, date: '2026-13-03' }), { name: 'InvalidInputError' });
+});
+
+test('listSessions: the period must be valid and at most a year', async () => {
+  const { service, repository } = setupService();
+  repository.addSession();
+  assert.equal((await service.listSessions({ from: day('2026-12-01'), to: day('2026-12-31') })).length, 1);
+  await assert.rejects(service.listSessions({ from: day('2026-12-31'), to: day('2026-12-01') }), { name: 'InvalidInputError' });
+  await assert.rejects(service.listSessions({ from: day('2025-01-01'), to: day('2026-12-01') }), { name: 'InvalidInputError' });
+});
+
+// ---------- live events (Phase 7) ----------
+
+class RecordingPublisher {
+  events = [];
+  publish(topic, type, data) { this.events.push({ topic, type, data }); }
+}
+
+test('live events: open publishes STATE and the first TOKEN; a rotation publishes the new TOKEN only', async () => {
+  const events = new RecordingPublisher();
+  const { service, repository, clock } = setupService({ events });
+  repository.addSession();
+  await service.openSession('s1', 'p1');
+  assert.deepEqual(events.events.map((e) => [e.topic, e.type, e.data.status]), [
+    ['session:s1', 'state', 'OPEN'],
+    ['session:s1', 'token', undefined],
+  ]);
+  const first = events.events[1].data;
+  assert.equal((await service.getCurrentToken('s1')).value, first.value); // still valid: nothing new
+  assert.equal(events.events.length, 2);
+
+  clock.now = secondsAfter(T0, 31);
+  const second = await service.getCurrentToken('s1');
+  assert.deepEqual(events.events.at(-1), {
+    topic: 'session:s1',
+    type: 'token',
+    data: { value: second.value, expiresAt: second.expiresAt() },
+  });
+});
+
+test('live events: extend, close and cancel publish STATE', async () => {
+  const events = new RecordingPublisher();
+  const { service, repository } = setupService({ events });
+  repository.addSession();
+  await service.openSession('s1', 'p1');
+  await service.extendSession('s1', 'p1', 15);
+  await service.closeSession('s1', 'p1');
+  repository.addSession({ id: 's2' });
+  await service.cancelSession('s2', { id: 'p1', role: 'PROFESSOR' }, 'Profesori mungon');
+  const states = events.events.filter((e) => e.type === 'state').map((e) => [e.topic, e.data.status]);
+  assert.deepEqual(states, [
+    ['session:s1', 'OPEN'],
+    ['session:s1', 'OPEN'], // extended: same status, new endTime
+    ['session:s1', 'CLOSED'],
+    ['session:s2', 'CANCELLED'],
+  ]);
+  assert.equal(events.events.filter((e) => e.type === 'state')[1].data.endTime.getTime(), END.getTime() + 15 * 60_000);
+});
+
+test('live events: a failing publisher never breaks the operation', async (t) => {
+  t.mock.method(globalThis.console, 'error', () => {});
+  const { service, repository } = setupService({ events: { publish() { throw new Error('down'); } } });
+  repository.addSession();
+  assert.equal((await service.openSession('s1', 'p1')).status, 'OPEN');
+});
+
+test('getCurrentToken with a professor: only the session\'s own professor; getOwnSession too', async () => {
+  const { service } = await openedService();
+  assert.ok((await service.getCurrentToken('s1', 'p1')).value);
+  await assert.rejects(service.getCurrentToken('s1', 'p2'), { name: 'ForbiddenError' });
+  assert.equal((await service.getOwnSession('s1', 'p1')).id, 's1');
+  await assert.rejects(service.getOwnSession('s1', 'p2'), { name: 'ForbiddenError' });
+  await assert.rejects(service.getOwnSession('missing', 'p1'), { name: 'NotFoundError' });
 });

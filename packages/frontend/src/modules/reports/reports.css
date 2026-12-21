@@ -1,0 +1,137 @@
+/* Reports pages: charts, heatmap, at-risk table, university overview (classes start with "rp-"). */
+
+.rp-page,
+.rp-insights {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  text-align: left;
+}
+.rp-page {
+  margin-top: 0;
+}
+
+.rp-card-title {
+  margin: 0;
+  color: var(--text-h);
+}
+.rp-card-sub {
+  margin: 4px 0 12px;
+  font-size: 14px;
+}
+
+.rp-chart {
+  width: 100%;
+}
+
+.rp-tooltip {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.rp-details {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.rp-details summary {
+  cursor: pointer;
+  color: var(--ubt-link);
+  margin-bottom: 8px;
+}
+
+.rp-table {
+  width: 100%;
+}
+
+/* ---------- heatmap ---------- */
+
+.rp-heatmap-scroll {
+  overflow-x: auto;
+}
+.rp-heatmap {
+  display: grid;
+  gap: 2px;
+  min-width: max-content;
+}
+.rp-heatmap-row {
+  display: contents;
+}
+.rp-heatmap-hour,
+.rp-heatmap-day {
+  font-size: 12px;
+  color: var(--muted);
+  align-self: center;
+}
+.rp-heatmap-hour {
+  text-align: center;
+}
+.rp-heatmap-cell,
+.rp-heatmap-empty {
+  height: 36px;
+  border-radius: 4px;
+}
+.rp-heatmap-cell {
+  border: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: default;
+}
+.rp-heatmap-cell:hover,
+.rp-heatmap-cell:focus-visible {
+  outline: 2px solid var(--ubt-navy);
+  outline-offset: 1px;
+}
+.rp-heatmap-empty {
+  border: 1px dashed var(--border);
+}
+.rp-heatmap-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.rp-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rp-legend-ramp {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  border-radius: 4px;
+}
+
+/* ---------- university tiles ---------- */
+
+.rp-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+.rp-tile {
+  display: grid;
+  gap: 4px;
+  padding: 16px 20px;
+}
+.rp-tile-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.rp-tile-value {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-h);
+}

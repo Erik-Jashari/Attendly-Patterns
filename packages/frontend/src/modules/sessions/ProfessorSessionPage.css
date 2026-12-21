@@ -92,6 +92,9 @@
   border-radius: 0;
   box-shadow: none;
 }
+.ps-qr:fullscreen > * {
+  flex-shrink: 0; /* otherwise the column squeezes the progress bar to 0 px */
+}
 .ps-qr:fullscreen .ps-qr-head {
   width: min(90vh, 90vw);
 }
@@ -106,6 +109,53 @@
 }
 .ps-qr:fullscreen .ps-countdown {
   font-size: 20px;
+}
+
+/* ---------- projector view: QR and the live "12 / 40" counter side by side ---------- */
+.ps-qr-buttons {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ps-projector {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 48px;
+}
+.ps-counter {
+  display: none; /* the side list already shows the count; the counter is for the projector */
+  flex-direction: column;
+  align-items: center;
+  color: var(--ubt-navy);
+}
+.ps-counter-value {
+  font-size: 120px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ps-counter-value small {
+  font-size: 56px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ps-counter-label {
+  margin-top: 8px;
+  font-size: 26px;
+  color: var(--muted);
+}
+.ps-qr:fullscreen .ps-counter {
+  display: flex;
+}
+.ps-qr:fullscreen .ps-qr-buttons .btn-secondary:first-child {
+  display: none; /* no "+15 min" on the projector screen */
+}
+@media (orientation: portrait) {
+  .ps-qr:fullscreen .ps-projector {
+    flex-direction: column;
+    gap: 16px;
+  }
 }
 
 /* Wraps LiveAttendanceList (attendance module) without changing it. */
@@ -153,12 +203,31 @@
 .ps-card-open {
   border-left-color: var(--ok);
 }
+/* Attendance of a closed session, opened with "Prezenca": spans the whole card under its row. */
+.ps-review {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2));
+  padding-top: 12px;
+}
 .ps-card-closed {
   border-left-color: var(--border);
 }
 .ps-card-closed .ps-time,
-.ps-card-closed .ps-course {
+.ps-card-closed .ps-course,
+.ps-card-cancelled .ps-time,
+.ps-card-cancelled .ps-course {
   color: var(--muted);
+}
+.ps-card-cancelled {
+  border-left-color: var(--danger);
+}
+.ps-card-cancelled .ps-time {
+  text-decoration: line-through;
+}
+.ps-reason {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--danger);
 }
 .ps-time {
   font-size: 20px;

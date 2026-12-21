@@ -28,7 +28,22 @@ export class ReportsController {
     res.json(await this.#service.generateReport(req.params.id, professorId, from, to));
   };
 
-  /** GET /api/reports/courses/:id/export?from=&to=&format=csv|pdf → 200 file download */
+  /** GET /api/reports/courses/:id/trends → 200 CourseTrends (weekly rate + heatmap) */
+  getCourseTrends = async (req, res) => {
+    res.json(await this.#service.getCourseTrends(req.params.id, AuthGuard.currentUser(req).id));
+  };
+
+  /** GET /api/reports/courses/:id/at-risk → 200 { courseId, maxAbsences, students[] } */
+  getAtRiskStudents = async (req, res) => {
+    res.json(await this.#service.getAtRiskStudents(req.params.id, AuthGuard.currentUser(req).id));
+  };
+
+  /** GET /api/reports/university → 200 every course's rate and limit counts (admin) */
+  getUniversityOverview = async (_req, res) => {
+    res.json(await this.#service.getUniversityOverview());
+  };
+
+  /** GET /api/reports/courses/:id/export?from=&to=&format=csv|pdf|xlsx → 200 file download */
   exportCourseReport = async (req, res) => {
     const { from, to } = this.parsePeriod(req.query);
     const professorId = AuthGuard.currentUser(req).id;

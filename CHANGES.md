@@ -1,0 +1,379 @@
+# Attendly v2: changes
+
+Attendly v1 worked end to end, but only on seed data. Nothing could be created from the app, inactive users could still log in, a login token lasted 8 hours and could not be revoked, and nothing stopped a friend from scanning for you.
+
+v2 turns it into a complete, secure product. There is an administrator who runs the university's data, a weekly timetable that creates the sessions, signed QR codes, hardened login with optional Microsoft/Google sign-in, and an audit log of every important action. The architecture style is unchanged: **layered** (`presentation → business → data`), enforced on every `npm run lint` by `eslint-plugin-boundaries`.
+
+This file is updated after each phase of the work.
+
+| Phase | Area | Status |
+|---|---|---|
+| 1 | Login and security | ✅ Done |
+| 2 | Administrator area | ✅ Done |
+| 3 | Sessions: timetable, signed QR, cancel/extend, projector | ✅ Done |
+| 4 | Attendance: anti-fraud scanning | ✅ Done |
+| 5 | Justifications and notifications | ✅ Done |
+| 6 | Reports: Excel export, trends, at-risk students | ✅ Done |
+| 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
+
+---
+
+## Phase 1: Login and security
+
+### Secure sessions instead of one long token
+- **Before:** one JWT valid for 8 hours, kept in `localStorage`, impossible to revoke.
+- **Now:** a short **access token valid for 15 minutes**, kept only in memory, plus a **refresh token** in an `httpOnly`, `SameSite=Strict` cookie that JavaScript cannot read.
+  - The refresh token is replaced on every use (rotation) and stored only as a hash.
+  - If an old refresh token is used again (a sign of theft), the whole chain of tokens is revoked.
+  - Logging out, changing a password or deactivating a user ends the user's sessions right away.
+- Classes: `TokenService`, `RefreshTokenRepository`, `common/auth/token.js`, `AuthGuard`.
+
+### Hardened login
+- Inactive users can no longer log in.
+- After **5 wrong passwords the account is locked for 15 minutes**.
+- Unknown emails take the same time to answer as known ones, so attackers cannot find out which accounts exist.
+- **Password policy:** at least 10 characters, not a common password, and not based on the email.
+- An admin-created account gets a temporary password and **must change it at first login**. Until then every other request is refused.
+- **Forgot / reset password:** a one-time link valid for 30 minutes (stored hashed). The answer is always the same, so it doesn't reveal whether an email exists.
+- Classes: `AuthService`, `PasswordPolicy`, `AccountLockedError`, `PasswordResetTokenRepository`, `ChangePasswordPage`, `ForgotPasswordForm`, `ResetPasswordForm`.
+
+### Protection of the whole API
+- **Security headers** (helmet) and a request size limit.
+- **Rate limits** on login, refresh, password reset and scanning (e.g. at most 10 login attempts per account from one address per 15 min).
+- **Input validation** on every request with zod: wrong or extra fields are refused with a clear message before they reach the business layer.
+- Files: `common/http/rate-limit.js`, `common/http/validate.js`, `app.js`.
+
+### Audit log
+- Logins, failed logins, lockouts, password changes and every administrator action are recorded: who, what, when and from which IP.
+- Classes: `AuditService`, `AuditAction`, `AuditRepository`.
+
+### Optional "Sign in with Microsoft / Google"
+- Standard OpenID Connect with PKCE, `state` and `nonce`. The ID token's signature is checked against the provider's public keys.
+- **It never creates accounts.** It only links a provider identity to an existing user with the same verified email.
+  - Microsoft: only from trusted tenants.
+  - Google: only verified emails, optionally restricted to the university domain.
+- **Switching it on or off = adding or removing its keys in `.env`.** Without keys the button disappears, and password login always works. This matters because registering an app with UBT's Microsoft tenant was not possible.
+- Classes: `IdentityProvider` (base), `MicrosoftIdentityProvider`, `GoogleIdentityProvider`, `ExternalLoginService`, `PendingLoginStore`.
+
+---
+
+## Phase 2: Administrator area
+
+A new **ADMIN** role manages everything that used to exist only in the seed script.
+
+| Page | What the admin can do |
+|---|---|
+| **Users** | Search and filter; create students, professors and admins (with a temporary password); edit; activate or deactivate; reset a password; unlock; unlink a Microsoft/Google account |
+| **CSV import** | Import a whole class of students from a CSV file. **All or nothing:** if one row is wrong, nothing is imported and each wrong row is reported with its line number. Optionally downloads the temporary passwords |
+| **Courses** | Create and edit courses: semester, credits, max absences, justification deadline, late tolerance, "require location" |
+| **Enrollments** | Enroll students by email or student number, one by one or by CSV (also all or nothing), and drop them |
+| **Rooms** | Room name, building, capacity and **GPS position + radius** (with a "use my location" button) for the location check of scans |
+| **Semesters** | Start and end dates and **holidays** (no sessions are created on them) |
+| **Audit log** | Filterable, paginated view of the audit log |
+
+- Every admin action is recorded in the audit log.
+- Classes: `UserAdminService`, `CourseAdminService`, `CampusAdminService`, `StudentCsvImporter`, `CsvTable`, `AdminAuditService`, the `Admin*Repository` classes, `AdminRoutes`, and the frontend pages in `frontend/src/common/admin/`.
+
+---
+
+## Phase 3: Sessions
+
+### Weekly timetable → sessions are generated, not typed in
+- The admin builds the semester's **weekly timetable**, e.g. "DEV101, Monday 10:00–11:30, room A1".
+- One click on **"Gjenero seancat"** creates every session of the semester from today on, **skipping holidays**. Clicking it again creates nothing twice.
+- **Clashes are refused:** two lessons in the same room at the same time, or one professor in two places.
+- Changing a lesson in the timetable **moves its future sessions with it**. Deleting it removes only the future sessions; the ones that already took place are kept.
+- The admin can also add one-off **make-up sessions** outside the timetable.
+- Classes: `TimetableSessionFactory`, `SessionsService`, `AdminTimetablePage`.
+
+### Session lifecycle with the State pattern
+- A session is now **SCHEDULED → OPEN → CLOSED**, or **SCHEDULED → CANCELLED**.
+- Each status is its own class, and that class alone decides what may happen next:
+  - only a scheduled session can be opened or cancelled;
+  - only an open session accepts scans and can be closed;
+  - closed and cancelled are final.
+- Classes: `SessionState`, `ScheduledState`, `OpenState`, `ClosedState`, `CancelledState`, `ClassSession`.
+
+### Cancel and extend
+- The professor (or admin) can **cancel** a scheduled session with a reason. Nobody is marked absent for a cancelled session.
+- Other parts of the system can react to a cancellation through the new `SessionCancelledListener` (Phase 5 uses it to notify the students).
+- A running or scheduled session can be **extended** ("+15 min") when the lesson runs over.
+- Both actions are recorded in the audit log.
+
+### Signed QR codes
+- Every QR code now carries a **signature that only the server can produce** (HMAC-SHA256).
+- A fake or mistyped code is rejected **before the database is even asked**, so guessing codes cannot put load on the server.
+- Class: `QrTokenFactory`.
+
+### Rooms are real data
+- A session now points to a **room record** (with its GPS position and radius) instead of a room name typed as text.
+- Each session also keeps its **late tolerance** (copied from the course) and records when it was opened and closed.
+- Phase 4 uses the room position for the location check.
+
+### Projector mode
+- Fullscreen view for the classroom projector: the rotating QR code next to a **large live counter** such as **"23 / 41 marked"**.
+
+---
+
+## Phase 4: Attendance: scans you can't fake
+
+In v1 a student could send the QR code to a friend at home, or a friend could scan for them. Now every scan says where it comes from, and the professor sees what looks wrong.
+
+### Location check (geofence)
+- For a course with **"require location"** on, the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy.
+- A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
+- If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
+- Class: `GeofenceRule` (haversine distance).
+
+### One phone per student, one student per phone
+- The browser keeps a random **device id**; the server stores only its hash.
+- The student's first successful scan **registers** the phone.
+- A scan from **another phone** is refused until the admin presses **"Rivendos pajisjen"** (the student got a new phone).
+- A phone **already registered to another student** is refused: this is the "friend scans for you" case.
+- Class: `DeviceBindingRule`. It runs last, so only a scan that passed every other check registers a phone.
+
+### Every attempt is logged, suspicious ones are flagged
+- Every scan, accepted or refused, is written to the scan log with the reason, the location, the device and the IP.
+- Attempts that look like cheating are **flagged**: another student's phone, the student's account on another phone, or a scan from outside the room.
+- The professor sees them in a **"Tentativa të dyshimta"** panel next to the live list.
+
+### The professor can correct attendance
+- The live list now shows **every enrolled student**: who scanned (and when), who was marked by hand, and who is still missing.
+- The professor can **mark a student by hand** (e.g. a dead phone) or **change a status** (e.g. absent → present), during the lesson or after it is closed ("Prezenca" button on a closed session).
+- **A note is required** every time, and every change goes to the **audit log** with the old and the new status.
+- An **excused** absence cannot be changed by hand: it comes from an approved justification (Phase 5).
+- Each record now says **how it was made**: QR scan, by hand (with who and why), or by the system (absences created when the session closes).
+
+### Other changes
+- "Late" now uses each session's own late tolerance (copied from the course) instead of a fixed 15 minutes.
+- Attendance now throws the shared domain errors. A refused scan is a `ScanRejectedError` with code `SCAN_REJECTED` and a `reason` the frontend can show.
+- Classes: `GeofenceRule`, `DeviceBindingRule`, `ScanRejectedError`, `ScanContext`, `AttendanceService` (`markManually`, `changeStatus`, `getSessionRoster`, `getFlaggedAttempts`, `resetDevice`), `AttendanceRepository`, `LiveAttendanceList`, `FlaggedAttemptsPanel`, `ScanPage`.
+
+---
+
+## Phase 5: Justifications and notifications
+
+In v1 the justifications module existed only in the design: an absence could never be excused from the app. Now the student sends an excuse with a document, the professor decides, and both are told.
+
+### The student justifies an absence
+- New page **"Arsyetimet"**: every absence, with its deadline and a **"Arsyeto"** button while the deadline is open.
+- The student writes a reason (10–1000 characters) and may attach a **PDF, JPG or PNG up to 5 MB** (a doctor's note, a photo).
+- Rules:
+  - only the student's **own, unexcused** absence;
+  - only within the course's **deadline** (`justificationDeadlineDays` after the session, until the end of that day);
+  - only **one** justification per absence.
+- **The file type is checked from the file's content, not its name.** A renamed `.html` or `.exe` is refused. The file name is cleaned.
+- Class: `JustificationDocument`.
+
+### The professor decides
+- New professor page **"Arsyetimet"**, with the justifications of **the courses they teach only**, in two lists: *Në pritje* (waiting) and *Të vendosura* (decided).
+- **Approve** (optional comment): the absence becomes **EXCUSED** through the attendance module, so the reports count it as excused.
+- **Reject**: a comment is required, and the student sees it.
+- The document opens only for **the student who sent it and the professors of the course**.
+- Both decisions go to the audit log.
+- If the professor changed the absence by hand in the meantime, approving is refused with a clear message. If excusing fails for any reason, the justification goes back to waiting, so the two never disagree.
+
+### Justification lifecycle with the State pattern
+- **PENDING → APPROVED** or **PENDING → REJECTED**. Both decisions are final.
+- Each status is its own class. Only `PendingState` allows a decision; the others refuse it in one place.
+- Two professors deciding at the same moment cannot both win (compare-and-set in the database).
+- Classes: `JustificationState`, `PendingState`, `ApprovedState`, `RejectedState`, `Justification`, `JustificationsService`.
+
+### Notifications (new shared area)
+- A **bell** in the header with the number of unread notifications, the latest notifications, and "mark all as read". Clicking a notification opens its page.
+- Who is told what:
+  - a new justification → the course's professors;
+  - a decision → the student, with the professor's comment;
+  - a cancelled session → every enrolled student, with the date, time, room and reason.
+- The same text also goes **by email**. Each user can turn emails off in the bell.
+- **Email through an Adapter:** `SmtpEmailSender` (nodemailer) is used when `SMTP_HOST` is set; otherwise `ConsoleEmailSender` prints the email to the server console. The rest of the app does not know which one runs.
+- A failing email is logged and never undoes the notification or the action that caused it.
+- Classes: `NotificationService`, `NotificationsRepository`, `SmtpEmailSender`, `NotificationBell`.
+
+### Observers instead of direct calls
+- `JustificationsService` only knows the `JustificationObserver` interface. `NotificationObserver` implements it and turns the events into notifications. It is registered in `app.js`.
+- `NotificationService` listens for cancelled sessions through `SessionCancelledListener`, so the sessions module still imports nobody.
+
+---
+
+## Phase 6: Reports: Excel, trends and early warnings
+
+In v1 the reports module answered one question: the table of a course for a period. Now the professor also sees **who is in trouble and how attendance moves over time**, the admin sees the whole university, and students are warned **before** they lose the course.
+
+### Excel export
+- A third download button, **"Shkarko Excel"**, next to CSV and PDF.
+- The workbook has a heading (course, period, rate, students over the limit) and a table with a frozen header, filters, percentages stored as real numbers (Excel can sort and chart them) and **coloured rows** for students near or over the limit.
+- **This is the point of the Strategy pattern:** `XlsxReportExporter` is one new class plus one line in `app.js`. `ReportsService` did not change for it.
+- Class: `XlsxReportExporter` (library `exceljs`).
+
+### The professor's course dashboard
+Under the report form, for the chosen course, over every closed session up to today:
+- **Students near or over the limit:** over the limit first, then the most absences. Each row shows absences / limit, how many are left, and the state as a written label (never colour alone).
+- **Weekly trend:** a line chart of the attendance rate per week (weeks start on Monday). Hovering a week shows its sessions and counts, and **"Shfaq si tabelë"** shows the same numbers as a table.
+- **Heatmap by weekday and start hour:** darker = higher attendance, so weak slots (e.g. Thursday mornings) stand out. Hovering or focusing a cell shows its numbers.
+- The charts use `recharts` and load only when a reports page is opened, so the scan page on a phone stays light.
+- Classes: `CourseTrends`, `ReportsService.getCourseTrends` and `getAtRiskStudents`, `CourseInsights`, `TrendsChart`, `AttendanceHeatmap`, `AtRiskTable`.
+
+### The admin's university overview
+- New admin tab **"Universiteti"**: the average attendance, the number of courses, students near the limit and over it, a bar chart of each course's rate (lowest first, so problems stand out) and a full table with professors, students and closed sessions.
+- Classes: `CourseOverview`, `ReportsService.getUniversityOverview`, `UniversityOverviewPage`.
+
+### Early warnings about the absence limit
+- After **every new absence** (a session closes and the missing students become ABSENT, or the professor marks someone ABSENT by hand), the student's standing is checked:
+  - **near the limit** (WARNING): the student is told how many absences are left, or that one more puts them over;
+  - **over the limit**: the student is told; **the first time** they cross it, the course's professors are told too;
+  - otherwise nothing is sent.
+- The warning arrives in the bell (and by email, if the student wants it) and opens "Prezenca ime". The numbers come from the reports module, so the warning always agrees with the reports.
+- **Observer:** the attendance module now announces new absences through the `AbsencesRecordedListener` interface and knows nothing about reports. `AbsenceLimitWarner` (reports) implements it and is registered in `app.js`. A failing listener is logged and never undoes the absences.
+- Classes: `AbsencesRecordedListener`, `AttendanceService.addAbsencesRecordedListener`, `AbsenceLimitWarner`, `ReportsService.getLimitStandings`.
+
+### Other changes
+- `AttendanceRepository.createAbsentForMissing` now returns the students who really got a new absence (a second close returns none), so a warning is never sent twice for the same session.
+- `app.js` starts the session scheduler after every listener is registered, so even the first automatic close at startup reaches every observer.
+- The seed adds five weeks of closed DEV101 sessions (Monday 10:00 and Wednesday 12:00), so the charts have data and two students start near the limit.
+
+---
+
+## Phase 7: Live updates, two-factor login and delivery
+
+The last phase makes the professor's screen **live** without polling, protects staff accounts with a **second login factor**, and makes the system easy to **run, check, install and integrate**.
+
+### Live session page (Server-Sent Events)
+- The professor's session page no longer asks the server every few seconds. It opens **one stream** per session (`GET /api/sessions/:id/events`), and the server pushes:
+  - `state`: the session opened, was extended, closed (also by the scheduler) or cancelled;
+  - `token`: a new QR code, the moment the old one expires;
+  - `attendance`: a student scanned, the professor changed a record, absences were created on close, a justification made a record EXCUSED;
+  - `flagged`: a suspicious scan attempt.
+- The QR code, the "marked: n / m" list and the suspicious-attempts panel all update within a moment of the event. The three polling loops are gone.
+- The stream is read with `fetch` (not `EventSource`), so it still sends the login token. It reconnects by itself (1 s, 2 s, 5 s, 10 s, 15 s), and a `: ping` every 25 s keeps proxies from closing it. Several components on the page share **one** connection.
+- Only the session's own professor can open its stream. The same check now also applies to `GET /api/sessions/:id/qr`: before this phase **any** professor could read any session's QR code.
+- **Publish–Subscribe:** `EventHub` (in `common/realtime`) is a small in-memory message hub. Sessions and attendance publish to the topic `session:<id>` through an injected publisher and know nothing about HTTP or who listens. A failing listener never breaks a scan or a close.
+- Classes: `EventHub`, `SessionEventStream`, `SessionsController.events`, `SessionsService.getOwnSession`; frontend `session-events.js`, `useSessionEvents`. Shared constants `SessionEventType` and `sessionTopic`.
+
+### Two-factor login (authenticator app)
+- **Admins must** use 2FA, and **professors may** turn it on under **"Siguria"** (the old "Fjalëkalimi" button: password + 2FA on one page). Students do not use it. The required roles are set with `MFA_REQUIRED_ROLES`.
+- Login: the right password (or Microsoft/Google) now answers with a **short-lived MFA token** (5 min) instead of a session. The 6-digit code from the app then starts the session. The refresh cookie is set only after the code.
+- First login of an admin: the page shows a **QR code** for Google/Microsoft Authenticator (and the key to type in by hand), then asks for the first code.
+- Security rules:
+  - a code is accepted **only once** (the last used time step is stored);
+  - wrong codes count as failed logins, so the **same lockout** (5 → 15 min) stops guessing;
+  - turning 2FA off needs the **password and a current code**, and is refused where 2FA is required;
+  - the secrets are stored **encrypted** (AES-256-GCM, key from `MFA_ENCRYPTION_KEY` or derived from `JWT_SECRET`);
+  - an MFA token is not accepted as a login token, and the other way round.
+- The admin can **"Rivendos 2FA"** (lost phone) on the users page; the user is logged out everywhere and a required role sets it up again at the next login. If no admin can log in: `npm run mfa:reset -w @attendly/backend -- <email>`.
+- Enabling, disabling and resetting 2FA are in the audit log.
+- Classes: `TotpService` (library `otplib`), `MfaService`, `AuthService.finishLogin`, `UserAdminService.resetMfa`; frontend `MfaLoginStep`, `TwoFactorPanel`, `TotpSetupCode`.
+
+### Run it with Docker
+- `docker compose up --build` starts PostgreSQL, the backend (it applies the migrations at start) and the frontend served by nginx, on **http://localhost:8080**. Test data: `docker compose exec backend npm run db:seed`.
+- nginx forwards `/api` to the backend with buffering off, so the live stream works through it.
+- New setting `TRUST_PROXY` (default `loopback`; `uniquelocal` in Docker), so rate limits and the audit log see the real client IP behind nginx.
+- Files: `docker-compose.yml`, `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/nginx.conf`, `.dockerignore`.
+
+### Continuous integration
+- `.github/workflows/ci.yml` runs on every push to `main` and every pull request: `npm ci`, `prisma generate`, `npm run lint` (with the layer rules), the backend tests and the frontend build. The tests use in-memory fakes, so CI needs no database.
+
+### Installable app (PWA)
+- Students can **add Attendly to the home screen** and open it like an app (own icon, no browser bar). The app's files are cached, so it opens fast; **the API is never cached**, attendance is always live.
+- New icon (navy square, QR corners, green check) as `favicon.svg` and PNGs. The page language is now `sq`.
+- Library: `vite-plugin-pwa`.
+
+### API documentation
+- `packages/backend/openapi.yaml` describes all 84 endpoints (bodies, roles, errors, the event stream). It is served as interactive docs at **`/api/docs`** and as JSON at `/api/docs/openapi.json`.
+- A test fails if a route exists in the code but not in `openapi.yaml`, so the docs cannot fall behind.
+
+### Other changes
+- The seed turns 2FA off for the test accounts, so every reseed starts with the admin's first-time setup.
+- The English UI toggle (optional in the plan) was not done.
+
+---
+
+## Design patterns
+
+| Pattern | Where | Problem it solves |
+|---|---|---|
+| **Singleton** | `Database` | One shared database connection for the whole server |
+| **Strategy** | `IdentityProvider` subclasses | Microsoft and Google login are interchangeable; adding another provider changes no other class |
+| **Strategy** | `ScanRule` subclasses, run by `ScanValidator` | Each scan check is its own class; rules are added in `app.js`. Phase 4 added `GeofenceRule` and `DeviceBindingRule` without changing `AttendanceService` |
+| **Strategy** | `ReportExporter` (CSV, PDF, Excel) | New export formats without changing `ReportsService`. Phase 6 added `XlsxReportExporter` with one line in `app.js` |
+| **Template Method** | `IdentityProvider.identify()` | The OpenID Connect steps are written once; providers only fill in their own checks |
+| **State** | `SessionState` and its 4 subclasses | The rules for what a session may do live in one place per status |
+| **State** | `JustificationState` → `PendingState`, `ApprovedState`, `RejectedState` | Only a pending justification can be decided, checked in one place |
+| **Factory** | `QrTokenFactory`, `TimetableSessionFactory` | One place knows how signed QR codes and generated sessions are made |
+| **Observer** | `SessionClosedListener`, `SessionCancelledListener` | Sessions tells attendance (absences) and notifications (students of a cancelled session) without importing them |
+| **Observer** | `JustificationObserver` → `NotificationObserver` | Justifications tells others when a justification is submitted or decided; who listens is chosen in `app.js` |
+| **Observer** | `AbsencesRecordedListener` → `AbsenceLimitWarner` | Attendance announces new absences without knowing reports; reports warns students near or over the limit |
+| **Adapter** | `EmailSender` → `SmtpEmailSender`, `ConsoleEmailSender` | The app sends email the same way whatever the email service is; SMTP is switched on by `.env` |
+| **Facade** | `AdminAuditService` | The admin area reaches the audit log through one admin service, as the layering rules require |
+| **Publish–Subscribe** | `EventHub` (`common/realtime`) | Sessions and attendance announce live events per session; the professor's open streams receive them without the modules knowing about HTTP or each other |
+
+## Architecture
+
+- The layers are unchanged: `presentation → business → data → PostgreSQL`. A layer only calls the layer below it.
+- Modules talk to each other only through their business services. `npm run lint` fails the build if any import breaks these rules.
+- The four modules are still **sessions, attendance, reports and justifications**.
+- New **shared areas** (not modules): `auth`, `admin`, `audit` and `notifications`. Like the modules, each has a folder in every layer.
+- `common/realtime` (the `EventHub`) and `common/http/api-docs.js` are shared infrastructure, like the rest of `common`.
+
+## Database changes
+
+| Migration | What it adds |
+|---|---|
+| `20261218231423_auth_security` | Optional password (for SSO-only accounts), lockout fields, `mustChangePassword`, 2FA fields, `UserIdentity`, `RefreshToken`, `PasswordResetToken`, `AuditLog` |
+| `20261219000000_admin_rooms_semesters` | `Room`, `Semester` (with holidays); `Course` gets a semester relation, `lateAfterMinutes` and `requireLocation`. Existing semester names were converted to `Semester` rows |
+| `20261219120000_sessions_timetable` | `TimetableSlot`; `ClassSession` gets a room relation (existing room names were converted to `Room` rows), `timetableSlotId`, `lateAfterMinutes`, `openedAt`, `closedAt`, `cancelReason`, and status `CANCELLED` |
+| `20261219180000_attendance_antifraud` | `Device` (one per student, hash unique), `ScanAttempt` (every scan with result, reason, flag, location, device, IP); `AttendanceRecord` gets `method` (QR / MANUAL / SYSTEM), `markedById` and `note`. Existing absences were marked SYSTEM |
+| `20261219200000_justifications_notifications` | `Notification`; `User.emailNotifications`; `Justification` gets `reviewComment` and copies of `studentId`, `courseId`, `sessionId` (filled from the record for existing rows) |
+
+| `20261220100000_totp_replay_guard` | `User.totpLastStep` (the last accepted 2FA code, so it cannot be used twice) |
+
+All migrations keep the existing data. Phase 6 needed no database change.
+
+## Upgrade notes
+
+1. From the root: `npm install`, then `npm run db:migrate`, `npm run db:generate` and `npm run db:seed`.
+2. New optional settings in `packages/backend/.env` (see `.env.example`):
+   - `PUBLIC_URL`
+   - `QR_SIGNING_SECRET`
+   - `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`, `MICROSOFT_ALLOWED_TENANTS`
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_DOMAINS`
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (without `SMTP_HOST`, emails are printed to the server console)
+   - `MFA_REQUIRED_ROLES` (default `ADMIN`; empty = nobody), `MFA_ENCRYPTION_KEY`
+   - `TRUST_PROXY` (default `loopback`)
+3. Test accounts (password `attendly123`):
+   - `dev-admin@attendly.test` (sets up 2FA at the first login: have an authenticator app ready)
+   - `dev-professor@attendly.test`
+   - `dev-student@attendly.test`, `dev-student-2@attendly.test`, `dev-student-3@attendly.test`
+4. API changes:
+   - Login now returns a 15-minute token and sets a refresh cookie.
+   - A session's `room` is now an object (`room.name`, `room.latitude`, …) instead of text.
+   - `POST /api/attendance/scan` takes `{ token, deviceId, location: { latitude, longitude, accuracy } }`. A refused scan answers 400 with `code: "SCAN_REJECTED"` and a `reason`.
+   - New professor endpoints: `GET /api/attendance/sessions/:id/roster`, `GET /api/attendance/sessions/:id/flagged`, `POST /api/attendance/sessions/:id/records`, `PATCH /api/attendance/records/:id`.
+   - New admin endpoint: `POST /api/admin/users/:id/reset-device`.
+   - New: `/api/justifications` (`GET /mine`, `POST /` as multipart with `recordId`, `reason` and an optional `document`, `GET /?status=PENDING|DECIDED`, `POST /:id/approve`, `POST /:id/reject`, `GET /:id/document`).
+   - New: `/api/notifications` (`GET /`, `POST /:id/read`, `POST /read-all`, `PUT /preferences`).
+   - Reports: `GET /api/reports/courses/:id/export` also accepts `format=xlsx`. New professor endpoints `GET /api/reports/courses/:id/trends` and `GET /api/reports/courses/:id/at-risk`; new admin endpoint `GET /api/reports/university`.
+   - Login (`POST /api/auth/login`, `POST /api/auth/exchange`) may answer `{ mfaRequired, setup, mfaToken }` instead of a session. New: `POST /api/auth/mfa/setup`, `POST /api/auth/mfa`, `GET /api/auth/mfa`, `POST /api/auth/mfa/enroll`, `POST /api/auth/mfa/enroll/confirm`, `POST /api/auth/mfa/disable`, admin `POST /api/admin/users/:id/reset-mfa`.
+   - New: `GET /api/sessions/:id/events` (Server-Sent Events) and the docs at `/api/docs`.
+5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
+
+## Known limitations
+
+- Pending Microsoft/Google logins are kept in the server's memory, so this assumes **one backend instance**.
+- If `QR_SIGNING_SECRET` is empty, a new key is made at every start. That only means the projector shows a new code after a restart.
+- The code students can type by hand is now 45 characters long (it includes the signature). Scanning is unaffected.
+- **GPS can be faked** with a location-spoofing app, and **the device id can be cleared** (private window, cleared browser data). The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
+- The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
+- A student who changes phone must ask the admin to reset the device before scanning again.
+- Justification documents are stored in the database (max 5 MB each), which is simple and keeps access behind the API. Many large files would call for file storage instead.
+- A student can send only one justification per absence; after a rejection they cannot send a second one.
+- Only professors linked to the course (in the admin's course settings) see and decide its justifications.
+- Trends and the university overview are computed on every request from the attendance records (nothing is cached). The overview reads one course after the other; for a very large university a summary table would be faster.
+- The heatmap reads a session's start hour in the **server's time zone**, so the server must run in the university's time zone (Europe/Belgrade).
+- A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
+- The charts have no dark theme, like the rest of the app.
+- The `EventHub` lives in the server's memory, so live events also assume **one backend instance** (several would need e.g. PostgreSQL LISTEN/NOTIFY or Redis).
+- An open event stream stays open after the 15-minute login token expires; it is checked when it opens and when it reconnects.
+- The first 2FA setup of an admin happens right after the password step, so whoever knows the admin's password **before** that first login could set it up. Admins should log in and set up 2FA as soon as their account is created.
+- Without `MFA_ENCRYPTION_KEY` the 2FA secrets are encrypted with a key derived from `JWT_SECRET`; changing `JWT_SECRET` then requires resetting everyone's 2FA.
+- The Docker files and the CI workflow were written and checked by reading, but not run on this machine (Docker was not running).

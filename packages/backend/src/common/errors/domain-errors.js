@@ -5,6 +5,7 @@
 /** The codes of the general domain errors. A module may add its own (e.g. sessions: INVALID_TOKEN). */
 export const DomainErrorCode = Object.freeze({
   NOT_FOUND: 'NOT_FOUND',
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
   FORBIDDEN: 'FORBIDDEN',
   INVALID_STATE: 'INVALID_STATE',
   INVALID_INPUT: 'INVALID_INPUT',
@@ -30,6 +31,13 @@ export class DomainError extends Error {
 export class NotFoundError extends DomainError {
   constructor(message = 'Nuk u gjet.') {
     super(message, DomainErrorCode.NOT_FOUND);
+  }
+}
+
+/** Who the user is could not be confirmed (wrong password, expired login, failed external login). */
+export class UnauthenticatedError extends DomainError {
+  constructor(message = 'Duhet të kyçeni.') {
+    super(message, DomainErrorCode.UNAUTHENTICATED);
   }
 }
 

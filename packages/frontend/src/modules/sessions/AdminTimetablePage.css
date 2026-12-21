@@ -1,0 +1,84 @@
+/* Layout of AdminTimetablePage only (classes start with "tt-"); the rest comes from admin.css and index.css. */
+
+.tt-semester {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.tt-hint {
+  margin: -6px 0 14px;
+  font-size: 14px;
+}
+
+/* ---------- the week: one column per day ---------- */
+.tt-week {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 28px;
+  overflow-x: auto;
+}
+.tt-day {
+  background: var(--ubt-blue-soft);
+  border-radius: var(--radius);
+  padding: 10px;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tt-day h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--ubt-navy);
+}
+.tt-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ubt-blue);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tt-slot:hover:not(:disabled) {
+  background: #fff;
+  border-color: var(--ubt-blue);
+}
+.tt-slot-active {
+  outline: 2px solid var(--ubt-blue);
+}
+.tt-slot strong {
+  font-size: 15px;
+  color: var(--text-h);
+}
+.tt-slot-time {
+  font-weight: 600;
+  color: var(--ubt-navy);
+}
+.tt-slot-prof {
+  color: var(--muted);
+}
+
+/* ---------- upcoming sessions ---------- */
+.tt-upcoming-head h3 {
+  margin: 0;
+}
+.tt-extra {
+  margin-left: 8px;
+}
+.tt-reason {
+  font-size: 13px;
+  margin-top: 2px;
+}

@@ -395,6 +395,89 @@ code {
   width: 100%;
   padding-block: 11px;
 }
+.login-hint {
+  font-size: 13px;
+}
+.login-link {
+  background: none;
+  border: none;
+  color: var(--ubt-link);
+  padding: 4px;
+  font-weight: 400;
+  text-decoration: underline;
+}
+.login-link:hover:not(:disabled) {
+  background: none;
+  color: var(--ubt-blue);
+}
+.login-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+.login-provider {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+  padding-block: 11px;
+}
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 -6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- 2FA (common/MfaLoginStep.jsx, TwoFactorPanel.jsx) ---------- */
+
+.totp-setup {
+  margin-top: 16px;
+}
+.totp-steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  font-size: 14px;
+}
+.totp-qr {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.totp-secret {
+  margin-top: 10px;
+  font-size: 13px;
+  text-align: center;
+}
+.totp-secret code {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+.totp-code {
+  font-size: 22px;
+  letter-spacing: 0.3em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.two-factor {
+  margin-top: 0;
+}
+.two-factor > button {
+  margin-top: 8px;
+}
 
 @media (max-width: 640px) {
   .app-header-inner,

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { test } from 'node:test';
 /* global fetch */
+import ExcelJS from 'exceljs';
 import express from 'express';
+import { AbsenceLimitWarner } from '../src/business/reports/AbsenceLimitWarner.js';
 import { AttendanceCalculator } from '../src/business/reports/AttendanceCalculator.js';
 import { AttendanceReport } from '../src/business/reports/AttendanceReport.js';
 import { CsvReportExporter } from '../src/business/reports/CsvReportExporter.js';
@@ -10,6 +12,7 @@ import { PdfReportExporter } from '../src/business/reports/PdfReportExporter.js'
 import { LimitStatus } from '../src/business/reports/LimitStatus.js';
 import { ReportsService } from '../src/business/reports/ReportsService.js';
 import { StudentSummary } from '../src/business/reports/StudentSummary.js';
+import { XlsxReportExporter } from '../src/business/reports/XlsxReportExporter.js';
 import { ReportsRepository } from '../src/data/reports/ReportsRepository.js';
 import { createToken } from '../src/common/auth/token.js';
 import { DomainErrorCode } from '../src/common/errors/domain-errors.js';
@@ -126,9 +129,17 @@ function setupReports() {
   ];
   const getSessionCalls = [];
   const repository = {
+    maxAbsences: 2, // of k1; tests may change it
     async findCourse(id) {
-      if (id === 'k1') return { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: 2 };
+      if (id === 'k1') return { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: this.maxAbsences };
       return null;
+    },
+    async findCourseProfessorIds(id) { return id === 'k1' ? ['p1', 'p9'] : []; },
+    async findAllCoursesWithStudents() {
+      return [
+        { id: 'k2', code: 'DB201', name: 'Databaza', maxAbsences: 3, professors: [], studentIds: ['s1'] },
+        { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: this.maxAbsences, professors: ['Prof Dr'], studentIds: ['s1', 's2'] },
+      ];
     },
     async teachesCourse(professorId) { return professorId === 'p1'; },
     async findCoursesTaughtBy(professorId) {
@@ -166,7 +177,7 @@ function setupReports() {
   };
   const now = new Date('2026-12-13T12:00:00Z');
   const service = new ReportsService({ repository, attendance, sessions: sessionsService, now: () => now });
-  return { service, getSessionCalls, now };
+  return { service, getSessionCalls, now, repository };
 }
 
 test('generateReport: rate over the period, limit over the whole course up to "to"', async () => {
@@ -385,4 +396,180 @@ test('GET /courses: the professor gets only the courses they teach; a student 40
     assert.deepEqual(await (await get('/courses', { id: 'p2', role: 'PROFESSOR' })).json(), []);
     assert.equal((await get('/courses', student)).status, 403);
   });
+});
+
+// ---------- XlsxReportExporter (the third Strategy, Phase 6) ----------
+
+test('XlsxReportExporter: registered like the others; a real workbook with %, filters and coloured rows', async () => {
+  const { service } = setupReports();
+  service.registerExporter(new XlsxReportExporter());
+  const file = await service.exportReport('k1', 'p1', day(3), day(10), 'xlsx');
+
+  assert.equal(file.fileName, 'raporti_SE101_2026-12-03_2026-12-10.xlsx');
+  assert.equal(file.mimeType, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(file.content.subarray(0, 2).toString('latin1'), 'PK'); // an .xlsx is a zip
+
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(file.content);
+  const sheet = workbook.getWorksheet('Raporti');
+  assert.equal(sheet.getCell('A2').value, 'Lënda: SE101 - Software');
+  assert.equal(sheet.getRow(7).getCell(1).value, 'Nr. i studentit');
+  const arta = sheet.getRow(8);
+  assert.deepEqual([arta.getCell(1).value, arta.getCell(2).value, arta.getCell(5).value], ['001', 'Arta Berisha', 2]);
+  assert.equal(arta.getCell(7).value, 0); // 0 % as a number
+  assert.equal(arta.getCell(7).numFmt, '0.0%');
+  assert.equal(arta.getCell(9).value, 'Mbi limitin');
+  assert.equal(arta.getCell(1).fill.fgColor.argb, 'FFFDE2E1'); // OVER_LIMIT row is red
+  assert.equal(sheet.getRow(9).getCell(7).value, 1); // Blerim: 100 %
+  assert.equal(sheet.getRow(9).getCell(1).fill, undefined); // OK row is not coloured
+});
+
+// ---------- trends, at-risk, university overview (Phase 6) ----------
+
+test('getCourseTrends: weekly rate (weeks start on Monday) and a weekday × hour heatmap', async () => {
+  const { service } = setupReports();
+  const trends = await service.getCourseTrends('k1', 'p1');
+
+  // closed k1: c1 Tue 1.12 and c2 Sat 5.12 (week of Mon 30.11), c3 Tue 8.12 (week of 7.12); c4 is OPEN
+  assert.deepEqual(
+    trends.weeks.map((w) => [w.weekStart, w.sessions, w.attendanceRate]),
+    [['2026-11-30', 2, 50], ['2026-12-07', 1, 0]],
+  );
+  assert.deepEqual([trends.weeks[1].absent, trends.weeks[1].excused], [1, 1]);
+  const hour = day(1).getHours(); // startTime is read in server time
+  assert.deepEqual(
+    trends.heatmap.map((c) => [c.weekday, c.hour, c.sessions, c.attendanceRate]),
+    [[1, hour, 2, 33.3], [5, hour, 1, 50]],
+  );
+  assert.equal(trends.attendanceRate, 40); // P + L = 2 of 5 counted (EXCUSED left out)
+  assert.throws(() => { trends.weeks[0].sessions = 9; }, TypeError);
+  await assert.rejects(service.getCourseTrends('k1', 'p2'), { code: DomainErrorCode.FORBIDDEN });
+  await assert.rejects(service.getCourseTrends('kX', 'p1'), { code: DomainErrorCode.NOT_FOUND });
+});
+
+test('getAtRiskStudents: only WARNING/OVER_LIMIT, over the limit first, then most absences, then name', async () => {
+  const { service, repository } = setupReports();
+  const result = await service.getAtRiskStudents('k1', 'p1');
+  assert.equal(result.maxAbsences, 2);
+  assert.deepEqual(result.students.map((s) => [s.fullName, s.unexcusedAbsences, s.remaining, s.limitStatus]), [
+    ['Arta Berisha', 3, -1, LimitStatus.OVER_LIMIT],
+  ]);
+
+  // With a limit of 4, Arta (3) is WARNING; with 1, Blerim (0 absences) is WARNING too and comes after her.
+  repository.maxAbsences = 1;
+  const strict = await service.getAtRiskStudents('k1', 'p1');
+  assert.deepEqual(strict.students.map((s) => [s.studentId, s.limitStatus]), [
+    ['s1', LimitStatus.OVER_LIMIT],
+    ['s2', LimitStatus.WARNING],
+  ]);
+  repository.maxAbsences = 4;
+  assert.deepEqual((await service.getAtRiskStudents('k1', 'p1')).students.map((s) => s.limitStatus), [LimitStatus.WARNING]);
+  await assert.rejects(service.getAtRiskStudents('k1', 'p2'), { code: DomainErrorCode.FORBIDDEN });
+});
+
+test('getLimitStandings: only the asked students with an ACTIVE enrollment', async () => {
+  const { service } = setupReports();
+  const { course, students } = await service.getLimitStandings('k1', ['s1', 'sX']);
+  assert.equal(course.code, 'SE101');
+  assert.deepEqual(students.map((s) => [s.studentId, s.unexcusedAbsences]), [['s1', 3]]);
+  await assert.rejects(service.getLimitStandings('kX', ['s1']), { code: DomainErrorCode.NOT_FOUND });
+});
+
+test('getUniversityOverview: one row per course, CLOSED sessions only, and the overall rate', async () => {
+  const { service, now } = setupReports();
+  const overview = await service.getUniversityOverview();
+  assert.equal(overview.generatedAt, now);
+  assert.deepEqual(
+    overview.courses.map((c) => [c.courseCode, c.students, c.closedSessions, c.attendanceRate, c.studentsWarning, c.studentsOverLimit]),
+    [
+      ['DB201', 1, 1, 100, 0, 0],
+      ['SE101', 2, 3, 40, 0, 1],
+    ],
+  );
+  assert.deepEqual(overview.courses[1].professors, ['Prof Dr']);
+  assert.equal(overview.attendanceRate, 50); // 3 of 6 counted records in all courses
+});
+
+// ---------- AbsenceLimitWarner (Observer of attendance, Phase 6) ----------
+
+function setupWarner() {
+  const { service, repository } = setupReports();
+  const sent = [];
+  const notifications = { async notify(userIds, message) { sent.push({ userIds, ...message }); return userIds.length; } };
+  const warner = new AbsenceLimitWarner({ reports: service, repository, notifications });
+  return { warner, sent, repository };
+}
+
+test('AbsenceLimitWarner: a student who just crossed the limit is told, and so are the professors', async () => {
+  const { warner, sent } = setupWarner();
+  // s1 has 3 unexcused absences with a limit of 2 → first time over; s2 is OK → nothing
+  await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1', 's2'] });
+  assert.deepEqual(sent.map((n) => [n.userIds, n.type, n.link]), [
+    [['s1'], 'ABSENCE_LIMIT', 'attendance'],
+    [['p1', 'p9'], 'ABSENCE_LIMIT', 'reports'],
+  ]);
+  assert.equal(sent[0].title, 'Keni kaluar limitin e mungesave');
+  assert.match(sent[0].body, /SE101 Software: keni 3 mungesa të paarsyetuara, limiti është 2/);
+  assert.match(sent[1].body, /Arta Berisha \(001\) ka 3 mungesa/);
+});
+
+test('AbsenceLimitWarner: further absences over the limit only warn the student', async () => {
+  const { warner, sent, repository } = setupWarner();
+  repository.maxAbsences = 1; // m = 3 = max + 2
+  await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
+  assert.deepEqual(sent.map((n) => n.userIds), [['s1']]);
+});
+
+test('AbsenceLimitWarner: WARNING says how many absences are left, or that the limit is reached', async () => {
+  const { warner, sent, repository } = setupWarner();
+  repository.maxAbsences = 4; // m = 3 → 1 left
+  await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
+  repository.maxAbsences = 3; // m = 3 → at the limit
+  await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
+  repository.maxAbsences = 9; // m = 3 → OK, nothing
+  await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
+
+  assert.deepEqual(sent.map((n) => n.title), ['Jeni afër limitit të mungesave', 'Jeni afër limitit të mungesave']);
+  assert.match(sent[0].body, /keni 3 mungesa të paarsyetuara nga 4 të lejuara\. Ju mbetet edhe 1 mungesë\./);
+  assert.match(sent[1].body, /keni arritur limitin \(3 mungesa të paarsyetuara\)/);
+});
+
+// ---------- HTTP: trends, at-risk, university ----------
+
+test('GET /courses/:id/trends and /at-risk: the professor 200, a student 403, another professor 403', async () => {
+  await withReportsServer(async (get) => {
+    const trends = await get('/courses/k1/trends', professor);
+    assert.equal(trends.status, 200);
+    assert.equal((await trends.json()).weeks.length, 2);
+    const risk = await get('/courses/k1/at-risk', professor);
+    assert.deepEqual((await risk.json()).students.map((s) => s.studentId), ['s1']);
+    assert.equal((await get('/courses/k1/trends', student)).status, 403);
+    assert.equal((await get('/courses/k1/at-risk', { id: 'p2', role: 'PROFESSOR' })).status, 403);
+  });
+});
+
+test('GET /university: only the admin', async () => {
+  await withReportsServer(async (get) => {
+    const res = await get('/university', { id: 'a1', role: 'ADMIN' });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).courses.length, 2);
+    assert.equal((await get('/university', professor)).status, 403);
+    assert.equal((await get('/university')).status, 401);
+  });
+});
+
+test('ReportsRepository.findAllCoursesWithStudents: ACTIVE students only, names joined', async () => {
+  let query;
+  const db = {
+    course: {
+      findMany: async (q) => {
+        query = q;
+        return [{ id: 'k1', code: 'SE101', name: 'S', maxAbsences: 2, professors: [{ firstName: 'A', lastName: 'B' }], enrollments: [{ studentId: 's1' }] }];
+      },
+    },
+  };
+  assert.deepEqual(await new ReportsRepository(db).findAllCoursesWithStudents(), [
+    { id: 'k1', code: 'SE101', name: 'S', maxAbsences: 2, professors: ['A B'], studentIds: ['s1'] },
+  ]);
+  assert.deepEqual(query.select.enrollments.where, { status: 'ACTIVE' });
 });

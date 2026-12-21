@@ -34,8 +34,8 @@ export function getCourseReport(courseId, from, to) {
 }
 
 /**
- * Downloads the report as a CSV or PDF file (FR-11). The file name comes from the server.
- * @param {'csv' | 'pdf'} format
+ * Downloads the report as a CSV, PDF or XLSX file (FR-11). The file name comes from the server.
+ * @param {'csv' | 'pdf' | 'xlsx'} format
  */
 export async function downloadReport(courseId, from, to, format) {
   const response = await send(
@@ -60,4 +60,19 @@ export async function downloadReport(courseId, from, to, format) {
 /** The logged-in student's history and limit status per course (FR-12, FR-13). */
 export function getMyOverview() {
   return getJson('/me');
+}
+
+/** Weekly attendance rate and a weekday × hour heatmap of a course (professor). */
+export function getCourseTrends(courseId) {
+  return getJson(`/courses/${encodeURIComponent(courseId)}/trends`);
+}
+
+/** The course's students near or over the absence limit, most urgent first (professor). */
+export function getAtRiskStudents(courseId) {
+  return getJson(`/courses/${encodeURIComponent(courseId)}/at-risk`);
+}
+
+/** Every course's attendance rate and limit counts (admin). */
+export function getUniversityOverview() {
+  return getJson('/university');
 }

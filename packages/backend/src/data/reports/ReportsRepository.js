@@ -81,4 +81,42 @@ export class ReportsRepository {
       select: { id: true, code: true, name: true, maxAbsences: true },
     });
   }
+
+  /**
+   * The active professors of the course, who are told when a student goes over the limit.
+   * @param {string} courseId
+   * @returns {Promise<string[]>}
+   */
+  async findCourseProfessorIds(courseId) {
+    const course = await this.#db.course.findUnique({
+      where: { id: courseId },
+      select: { professors: { where: { isActive: true }, select: { id: true } } },
+    });
+    return course?.professors.map((p) => p.id) ?? [];
+  }
+
+  /**
+   * Every course with its professors and the ids of its ACTIVE students, in one query,
+   * ordered by code (the admin's university overview).
+   * @returns {Promise<{ id: string, code: string, name: string, maxAbsences: number,
+   *   professors: string[], studentIds: string[] }[]>}
+   */
+  async findAllCoursesWithStudents() {
+    const courses = await this.#db.course.findMany({
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        maxAbsences: true,
+        professors: { select: { firstName: true, lastName: true }, orderBy: { lastName: 'asc' } },
+        enrollments: { where: { status: 'ACTIVE' }, select: { studentId: true } },
+      },
+      orderBy: { code: 'asc' },
+    });
+    return courses.map(({ professors, enrollments, ...course }) => ({
+      ...course,
+      professors: professors.map((p) => `${p.firstName} ${p.lastName}`),
+      studentIds: enrollments.map((e) => e.studentId),
+    }));
+  }
 }

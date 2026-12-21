@@ -1,0 +1,825 @@
+openapi: 3.1.0
+info:
+  title: Attendly API
+  version: 2.0.0
+  description: |
+    Digital attendance for UBT. Professors open a class session and project a rotating QR code;
+    students scan it to be marked present.
+
+    **Authentication.** `POST /api/auth/login` returns an access token (15 min) and sets an httpOnly
+    refresh cookie (`attendly_refresh`, path `/api/auth`). Send the access token as
+    `Authorization: Bearer <token>`. When it expires, `POST /api/auth/refresh` returns a new one.
+    Accounts with two-factor login get `{mfaRequired, setup, mfaToken}` instead and finish with
+    `POST /api/auth/mfa`.
+
+    **Errors** are always JSON: `{ "error": "message", "code"?: "...", "fields"?: {...} }`.
+    400 invalid input, 401 not logged in, 403 wrong role / not yours, 404 not found,
+    409 not allowed in the current state, 423 account locked, 429 too many requests.
+
+    Messages are in Albanian (the users' language).
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: Login, sessions, passwords, 2FA, Microsoft/Google (shared work)
+  - name: sessions
+    description: Class sessions, QR codes, timetable, live events (module sessions)
+  - name: attendance
+    description: Scans and attendance records (module attendance)
+  - name: reports
+    description: Rates, limits, trends and exports (module reports)
+  - name: justifications
+    description: Excuses for absences (module justifications)
+  - name: notifications
+    description: The bell and email preferences (shared work)
+  - name: admin
+    description: Users, courses, rooms, semesters, audit log (shared work)
+
+security:
+  - bearer: []
+
+paths:
+  /api/health:
+    get:
+      tags: [auth]
+      summary: Liveness check
+      security: []
+      responses:
+        '200': { description: OK, content: { application/json: { example: { status: ok } } } }
+
+  # ---------------------------------------------------------------- auth
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Log in with email and password
+      description: Wrong passwords are counted; the fifth in a row locks the account for 15 minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: A session (refresh cookie set), or the 2FA step (no cookie yet)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Session'
+                  - $ref: '#/components/schemas/MfaChallenge'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '423': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/auth/mfa/setup:
+    post:
+      tags: [auth]
+      summary: 2FA first setup during login (accounts that must use it)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [mfaToken], properties: { mfaToken: { type: string } } }
+      responses:
+        '200': { description: The secret to add to the authenticator app, content: { application/json: { schema: { $ref: '#/components/schemas/TotpSecret' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/auth/mfa:
+    post:
+      tags: [auth]
+      summary: 2FA step of the login (the code from the app)
+      description: A code is accepted only once. Wrong codes count as failed logins (lockout).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mfaToken, code]
+              properties:
+                mfaToken: { type: string }
+                code: { type: string, pattern: '^\d{6}$' }
+      responses:
+        '200': { description: Session started (refresh cookie set), content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '423': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [auth]
+      summary: 2FA status of the logged-in user
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean, description: professors and admins }
+                  required: { type: boolean, description: the role must use it (MFA_REQUIRED_ROLES) }
+                  enabled: { type: boolean }
+  /api/auth/mfa/enroll:
+    post:
+      tags: [auth]
+      summary: Start turning 2FA on (professor/admin)
+      responses:
+        '200': { description: The secret, content: { application/json: { schema: { $ref: '#/components/schemas/TotpSecret' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/auth/mfa/enroll/confirm:
+    post:
+      tags: [auth]
+      summary: Confirm with the first code; 2FA is then on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '200': { description: On, content: { application/json: { example: { enabled: true } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/auth/mfa/disable:
+    post:
+      tags: [auth]
+      summary: Turn 2FA off (only where it is optional); needs the password and a code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password: { type: string }
+                code: { type: string, pattern: '^\d{6}$' }
+      responses:
+        '200': { description: Off, content: { application/json: { example: { enabled: false } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/auth/refresh:
+    post:
+      tags: [auth]
+      summary: New access token from the refresh cookie (the cookie is rotated)
+      security: [{ refreshCookie: [] }]
+      responses:
+        '200': { description: Session, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '204': { description: No cookie (not logged in) }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke the refresh token and clear the cookie
+      security: [{ refreshCookie: [] }]
+      responses:
+        '204': { description: Logged out }
+  /api/auth/change-password:
+    post:
+      tags: [auth]
+      summary: Change the password (other devices are logged out)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword]
+              properties:
+                currentPassword: { type: string, description: empty for Microsoft/Google-only accounts }
+                newPassword: { type: string, minLength: 10 }
+      responses:
+        '200': { description: A new session, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/auth/forgot-password:
+    post:
+      tags: [auth]
+      summary: Email a reset link (always 202, never reveals whether the email exists)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [email], properties: { email: { type: string } } } } }
+      responses:
+        '202': { description: Accepted }
+  /api/auth/reset-password:
+    post:
+      tags: [auth]
+      summary: Set a new password with the token from the email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties: { token: { type: string }, newPassword: { type: string } }
+      responses:
+        '204': { description: Changed }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/auth/providers:
+    get:
+      tags: [auth]
+      summary: The external login providers configured in .env
+      security: []
+      responses:
+        '200':
+          description: Possibly empty (then the login page shows no buttons)
+          content: { application/json: { example: [{ name: microsoft, label: Microsoft }] } }
+  /api/auth/{provider}/start:
+    get:
+      tags: [auth]
+      summary: Redirect to Microsoft/Google (browser navigation)
+      security: []
+      parameters: [{ name: provider, in: path, required: true, schema: { type: string, enum: [microsoft, google] } }]
+      responses:
+        '302': { description: To the provider }
+  /api/auth/{provider}/callback:
+    get:
+      tags: [auth]
+      summary: Back from the provider; redirects to the app with ?login_code or ?login_error
+      security: []
+      parameters: [{ name: provider, in: path, required: true, schema: { type: string } }]
+      responses:
+        '303': { description: To the app }
+  /api/auth/exchange:
+    post:
+      tags: [auth]
+      summary: Exchange the one-time login_code for a session (or the 2FA step)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+      responses:
+        '200':
+          description: Session or 2FA step
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Session'
+                  - $ref: '#/components/schemas/MfaChallenge'
+
+  # ---------------------------------------------------------------- sessions
+  /api/sessions/mine:
+    get:
+      tags: [sessions]
+      summary: The professor's sessions on a day
+      parameters: [{ name: date, in: query, schema: { type: string, format: date } }]
+      responses:
+        '200': { description: Sessions, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ClassSession' } } } } }
+  /api/sessions:
+    get:
+      tags: [sessions]
+      summary: Sessions in a date range (admin)
+      parameters:
+        - { name: courseId, in: query, schema: { type: string } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Sessions, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ClassSession' } } } } }
+    post:
+      tags: [sessions]
+      summary: Schedule one extra session (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courseId, professorId, roomId, date, startTime, endTime]
+              properties:
+                courseId: { type: string }
+                professorId: { type: string }
+                roomId: { type: string }
+                date: { type: string, format: date }
+                startTime: { type: string, example: '10:00' }
+                endTime: { type: string, example: '11:30' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/sessions/timetable:
+    get:
+      tags: [sessions]
+      summary: Weekly timetable slots of a semester (admin)
+      parameters: [{ name: semesterId, in: query, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Slots }
+    post:
+      tags: [sessions]
+      summary: Add a weekly slot (admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableSlotInput' } } } }
+      responses:
+        '201': { description: Created }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/sessions/timetable/{slotId}:
+    parameters: [{ name: slotId, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [sessions]
+      summary: Change a slot (admin)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableSlotInput' } } } }
+      responses:
+        '200': { description: Changed }
+    delete:
+      tags: [sessions]
+      summary: Remove a slot (admin)
+      responses:
+        '204': { description: Removed }
+  /api/sessions/timetable/generate:
+    post:
+      tags: [sessions]
+      summary: Create the semester's sessions from the timetable (skips holidays and existing ones)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [semesterId], properties: { semesterId: { type: string } } } } }
+      responses:
+        '200': { description: How many were created / skipped }
+  /api/sessions/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [sessions]
+      summary: One session (its professor or an admin)
+      responses:
+        '200': { description: Session, content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/sessions/{id}/open:
+    post:
+      tags: [sessions]
+      summary: Open the session (from 15 min before the start); the first QR token is created
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Open, content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/sessions/{id}/close:
+    post:
+      tags: [sessions]
+      summary: Close the session; everyone who did not scan is marked ABSENT
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Closed }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/sessions/{id}/cancel:
+    post:
+      tags: [sessions]
+      summary: Cancel (the enrolled students are notified)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3 } } } } }
+      responses:
+        '200': { description: Cancelled }
+  /api/sessions/{id}/extend:
+    post:
+      tags: [sessions]
+      summary: Move the end time of an open session
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [minutes], properties: { minutes: { type: integer, minimum: 5, maximum: 120 } } } } }
+      responses:
+        '200': { description: Extended }
+  /api/sessions/{id}/qr:
+    get:
+      tags: [sessions]
+      summary: The current QR token (rotates every 30 s). Prefer the event stream.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Token, content: { application/json: { example: { value: 's1.k3J…', expiresAt: '2026-12-20T10:00:30.000Z' } } } }
+  /api/sessions/{id}/events:
+    get:
+      tags: [sessions]
+      summary: Live events of a session (Server-Sent Events, the session's professor)
+      description: |
+        A `text/event-stream` that stays open. Each event has `event: <type>` and a JSON `data:` line:
+        - `state` `{status, endTime}`: opened, extended, closed, cancelled (also sent first, as a snapshot)
+        - `token` `{value, expiresAt}`: a new QR code (every 30 s while open)
+        - `attendance` `{studentId, status}` or `{absences}`: a scan, a manual change, absences on close
+        - `flagged` `{studentId, reason}`: a suspicious scan attempt
+
+        A `: ping` comment every 25 s keeps proxies from closing it. Read it with `fetch` (to send the
+        Authorization header), not `EventSource`.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: The stream, content: { text/event-stream: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  # ---------------------------------------------------------------- attendance
+  /api/attendance/scan:
+    post:
+      tags: [attendance]
+      summary: Student scans the QR code
+      description: |
+        Checked in order (Strategy): active student, enrolled, not already scanned, inside the room's
+        geofence (if the room has one), the student's own device. A refused attempt may be flagged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                deviceId: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' }
+                location:
+                  type: [object, 'null']
+                  properties: { latitude: { type: number }, longitude: { type: number }, accuracy: { type: number } }
+      responses:
+        '201': { description: Marked PRESENT or LATE }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/me:
+    get:
+      tags: [attendance]
+      summary: The student's own records
+      responses:
+        '200': { description: Records }
+  /api/attendance/sessions/{id}:
+    get:
+      tags: [attendance]
+      summary: Records of a session (its professor)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Records }
+  /api/attendance/sessions/{id}/roster:
+    get:
+      tags: [attendance]
+      summary: Every enrolled student with their status in the session
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Roster }
+  /api/attendance/sessions/{id}/flagged:
+    get:
+      tags: [attendance]
+      summary: Suspicious scan attempts in the session
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Attempts }
+  /api/attendance/sessions/{id}/records:
+    post:
+      tags: [attendance]
+      summary: Professor marks a student by hand
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, status]
+              properties:
+                studentId: { type: string }
+                status: { $ref: '#/components/schemas/AttendanceStatus' }
+                note: { type: string }
+      responses:
+        '201': { description: Marked }
+  /api/attendance/records/{id}:
+    patch:
+      tags: [attendance]
+      summary: Professor changes a record's status
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: { status: { $ref: '#/components/schemas/AttendanceStatus' }, note: { type: string } }
+      responses:
+        '200': { description: Changed }
+
+  # ---------------------------------------------------------------- reports
+  /api/reports/courses:
+    get:
+      tags: [reports]
+      summary: The professor's courses
+      responses: { '200': { description: Courses } }
+  /api/reports/courses/{id}:
+    get:
+      tags: [reports]
+      summary: Attendance report of a course (rate per student, LimitStatus OK / WARNING / OVER_LIMIT)
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: Report } }
+  /api/reports/courses/{id}/export:
+    get:
+      tags: [reports]
+      summary: Download the report (Strategy per format)
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, pdf, xlsx] } }
+      responses:
+        '200':
+          description: The file
+          content:
+            text/csv: {}
+            application/pdf: {}
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet: {}
+  /api/reports/courses/{id}/trends:
+    get:
+      tags: [reports]
+      summary: Rate per week and the student × session heatmap
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses: { '200': { description: Trends } }
+  /api/reports/courses/{id}/at-risk:
+    get:
+      tags: [reports]
+      summary: Students near or over the absence limit
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses: { '200': { description: Students } }
+  /api/reports/me:
+    get:
+      tags: [reports]
+      summary: The student's overview per course, with limit warnings
+      responses: { '200': { description: Overview } }
+  /api/reports/university:
+    get:
+      tags: [reports]
+      summary: All courses (admin)
+      responses: { '200': { description: Overview } }
+
+  # ---------------------------------------------------------------- justifications
+  /api/justifications:
+    post:
+      tags: [justifications]
+      summary: Student submits an excuse for an ABSENT record (within the course's deadline)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [recordId, reason]
+              properties:
+                recordId: { type: string }
+                reason: { type: string }
+                document: { type: string, format: binary, description: optional PDF/JPG/PNG up to 5 MB }
+      responses:
+        '201': { description: PENDING }
+        '409': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [justifications]
+      summary: The professor's inbox
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [PENDING, DECIDED], default: PENDING } }]
+      responses: { '200': { description: Justifications } }
+  /api/justifications/mine:
+    get:
+      tags: [justifications]
+      summary: The student's justifications
+      responses: { '200': { description: Justifications } }
+  /api/justifications/{id}/approve:
+    post:
+      tags: [justifications]
+      summary: Approve; the record becomes EXCUSED and the student is notified (Observer)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { comment: { type: string } } } } } }
+      responses: { '200': { description: APPROVED } }
+  /api/justifications/{id}/reject:
+    post:
+      tags: [justifications]
+      summary: Reject with a reason
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [comment], properties: { comment: { type: string, minLength: 3 } } } } }
+      responses: { '200': { description: REJECTED } }
+  /api/justifications/{id}/document:
+    get:
+      tags: [justifications]
+      summary: The attached document (the student or the course's professor)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses: { '200': { description: The file } }
+
+  # ---------------------------------------------------------------- notifications
+  /api/notifications:
+    get:
+      tags: [notifications]
+      summary: The latest notifications and the unread count
+      parameters: [{ name: limit, in: query, schema: { type: integer, default: 30, maximum: 50 } }]
+      responses: { '200': { description: Notifications } }
+  /api/notifications/{id}/read:
+    post:
+      tags: [notifications]
+      summary: Mark one as read
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses: { '204': { description: Read } }
+  /api/notifications/read-all:
+    post:
+      tags: [notifications]
+      summary: Mark all as read
+      responses: { '204': { description: Read } }
+  /api/notifications/preferences:
+    put:
+      tags: [notifications]
+      summary: Turn the emails on or off
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [emailNotifications], properties: { emailNotifications: { type: boolean } } } } }
+      responses: { '200': { description: Saved } }
+
+  # ---------------------------------------------------------------- admin
+  /api/admin/users:
+    get:
+      tags: [admin]
+      summary: Search users
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string, enum: [STUDENT, PROFESSOR, ADMIN] } }
+        - { name: active, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 50 } }
+      responses: { '200': { description: '{ total, users[] }' } }
+    post:
+      tags: [admin]
+      summary: Create a user (optionally with a temporary password)
+      responses: { '201': { description: Created } }
+  /api/admin/users/import:
+    post:
+      tags: [admin]
+      summary: Import students from CSV (all or nothing)
+      parameters: [{ name: passwords, in: query, schema: { type: string, enum: ['true', 'false'] } }]
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            example: "firstName,lastName,email,studentNumber,program,yearOfStudy\nAna,Krasniqi,ana@ubt-uni.net,220001,SHK,2"
+      responses: { '200': { description: '{ created, errors[], credentials[] }' } }
+  /api/admin/users/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get: { tags: [admin], summary: One user, responses: { '200': { description: User } } }
+    patch: { tags: [admin], summary: Change a user, responses: { '200': { description: User } } }
+  /api/admin/users/{id}/activate:
+    post: { tags: [admin], summary: Activate, parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User } } }
+  /api/admin/users/{id}/deactivate:
+    post: { tags: [admin], summary: Deactivate (cannot log in or scan), parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User } } }
+  /api/admin/users/{id}/reset-password:
+    post: { tags: [admin], summary: Set a temporary password (must be changed at login), parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: '{ temporaryPassword }' } } }
+  /api/admin/users/{id}/unlock:
+    post: { tags: [admin], summary: Unlock after too many wrong passwords, parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User } } }
+  /api/admin/users/{id}/reset-device:
+    post: { tags: [admin], summary: Forget the student's scan device (new phone), parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User } } }
+  /api/admin/users/{id}/reset-mfa:
+    post: { tags: [admin], summary: Turn 2FA off (lost phone); the user is logged out everywhere, parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User }, '409': { $ref: '#/components/responses/Error' } } }
+  /api/admin/users/{id}/identities/{provider}:
+    delete:
+      tags: [admin]
+      summary: Unlink a Microsoft/Google account
+      parameters: [{ $ref: '#/components/parameters/id' }, { name: provider, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: User } }
+  /api/admin/courses:
+    get: { tags: [admin], summary: Courses, responses: { '200': { description: Courses } } }
+    post: { tags: [admin], summary: Create a course, responses: { '201': { description: Course } } }
+  /api/admin/courses/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get: { tags: [admin], summary: One course, responses: { '200': { description: Course } } }
+    patch: { tags: [admin], summary: Change a course (maxAbsences, justificationDeadlineDays, …), responses: { '200': { description: Course } } }
+  /api/admin/courses/{id}/enrollments:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get: { tags: [admin], summary: Enrolled students, responses: { '200': { description: Students } } }
+    post:
+      tags: [admin]
+      summary: Enroll by email or student number
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [identifiers], properties: { identifiers: { type: array, items: { type: string } } } } } } }
+      responses: { '200': { description: Result } }
+  /api/admin/courses/{id}/enrollments/import:
+    post: { tags: [admin], summary: Enroll from CSV, parameters: [{ $ref: '#/components/parameters/id' }], requestBody: { required: true, content: { text/csv: {} } }, responses: { '200': { description: Result } } }
+  /api/admin/courses/{id}/enrollments/{studentId}:
+    delete:
+      tags: [admin]
+      summary: Drop a student
+      parameters: [{ $ref: '#/components/parameters/id' }, { name: studentId, in: path, required: true, schema: { type: string } }]
+      responses: { '204': { description: Dropped } }
+  /api/admin/rooms:
+    get: { tags: [admin], summary: Rooms, responses: { '200': { description: Rooms } } }
+    post: { tags: [admin], summary: Create a room (optional geofence), requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '201': { description: Room } } }
+  /api/admin/rooms/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a room, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '200': { description: Room } } }
+    delete: { tags: [admin], summary: Delete a room (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/semesters:
+    get: { tags: [admin], summary: Semesters, responses: { '200': { description: Semesters } } }
+    post: { tags: [admin], summary: Create a semester, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '201': { description: Semester } } }
+  /api/admin/semesters/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a semester, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '200': { description: Semester } } }
+    delete: { tags: [admin], summary: Delete a semester (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/audit:
+    get:
+      tags: [admin]
+      summary: Search the audit log
+      parameters:
+        - { name: action, in: query, schema: { type: string } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: entityType, in: query, schema: { type: string } }
+        - { name: entityId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 50 } }
+      responses: { '200': { description: '{ total, entries[] }' } }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: attendly_refresh
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+              code: { type: string }
+              fields: { type: object, additionalProperties: { type: string } }
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [STUDENT, PROFESSOR, ADMIN] }
+        mustChangePassword: { type: boolean }
+    Session:
+      type: object
+      properties:
+        token: { type: string, description: access token (15 min) }
+        user: { $ref: '#/components/schemas/User' }
+    MfaChallenge:
+      type: object
+      properties:
+        mfaRequired: { type: boolean, const: true }
+        setup: { type: boolean, description: the authenticator app must be set up first (POST /api/auth/mfa/setup) }
+        mfaToken: { type: string, description: valid 5 minutes, only for /api/auth/mfa* }
+    TotpSecret:
+      type: object
+      properties:
+        secret: { type: string, description: Base32 key (to type in by hand) }
+        otpauthUrl: { type: string, description: 'otpauth://totp/... (shown as a QR code)' }
+    ClassSession:
+      type: object
+      properties:
+        id: { type: string }
+        courseId: { type: string }
+        professorId: { type: string }
+        roomId: { type: string }
+        startTime: { type: string, format: date-time }
+        endTime: { type: string, format: date-time }
+        status: { type: string, enum: [SCHEDULED, OPEN, CLOSED, CANCELLED] }
+    AttendanceStatus:
+      type: string
+      enum: [PRESENT, LATE, ABSENT, EXCUSED]
+    TimetableSlotInput:
+      type: object
+      required: [courseId, professorId, roomId, weekday, startTime, endTime]
+      properties:
+        semesterId: { type: string }
+        courseId: { type: string }
+        professorId: { type: string }
+        roomId: { type: string }
+        weekday: { type: integer, minimum: 1, maximum: 7, description: 1 = Monday }
+        startTime: { type: string, example: '08:30' }
+        endTime: { type: string, example: '10:00' }
+    RoomInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        building: { type: [string, 'null'] }
+        latitude: { type: [number, 'null'] }
+        longitude: { type: [number, 'null'] }
+        radiusMeters: { type: integer, minimum: 10, maximum: 1000 }
+        capacity: { type: [integer, 'null'] }
+    SemesterInput:
+      type: object
+      required: [name, startDate, endDate]
+      properties:
+        name: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        holidays: { type: array, items: { type: string, format: date } }

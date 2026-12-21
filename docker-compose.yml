@@ -1,0 +1,49 @@
+# The whole system on one machine:  docker compose up --build   then open http://localhost:8080
+# Test accounts (optional):        docker compose exec backend npm run db:seed
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: attendly
+      POSTGRES_PASSWORD: attendly
+      POSTGRES_DB: attendly
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U attendly -d attendly']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://attendly:attendly@db:5432/attendly?schema=public
+      PORT: 3000
+      # Change these two for anything beyond a local demo (any long random text).
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-text}
+      QR_SIGNING_SECRET: ${QR_SIGNING_SECRET:-change-me-too}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      # nginx is a container on the private Docker network.
+      TRUST_PROXY: uniquelocal
+      MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-ADMIN}
+      SMTP_HOST: ${SMTP_HOST:-}
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - '8080:80'
+    restart: unless-stopped
+
+volumes:
+  db-data:

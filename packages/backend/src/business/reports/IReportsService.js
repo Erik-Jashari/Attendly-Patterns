@@ -2,7 +2,7 @@
 
 /**
  * «interface» Public interface of the reports module (DDD 8.2 I, Tabela 8-4).
- * Used only by ReportsController; no other module depends on reports.
+ * Used by ReportsController and AbsenceLimitWarner; no other module depends on reports.
  * Errors are DomainErrors (common/errors): NotFoundError, ForbiddenError, InvalidInputError.
  *
  * @typedef {import('./AttendanceReport.js').AttendanceReport} AttendanceReport
@@ -34,12 +34,12 @@ export class IReportsService {
   }
 
   /**
-   * The same report as a CSV or PDF file (FR-11). Changes nothing.
+   * The same report as a file of a registered format (CSV, PDF, XLSX; FR-11). Changes nothing.
    * @param {string} courseId
    * @param {string} professorId
    * @param {Date} from
    * @param {Date} to
-   * @param {string} format 'csv' or 'pdf'
+   * @param {string} format 'csv', 'pdf' or 'xlsx'
    * @returns {Promise<ExportFile>}
    * @throws NotFoundError, ForbiddenError, InvalidInputError
    */
@@ -53,6 +53,51 @@ export class IReportsService {
    * @returns {Promise<CourseAttendance[]>}
    */
   getStudentOverview(studentId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Weekly attendance rate and a weekday × start-hour heatmap of the course, over every
+   * CLOSED session up to now (Phase 6 charts). Changes nothing.
+   * @param {string} courseId
+   * @param {string} professorId the logged-in professor
+   * @returns {Promise<import('./CourseTrends.js').CourseTrends>}
+   * @throws NotFoundError, ForbiddenError, InvalidInputError
+   */
+  getCourseTrends(courseId, professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * The course's students with limitStatus WARNING or OVER_LIMIT: over the limit first, then by
+   * unexcused absences (most first), then by name. Changes nothing.
+   * @param {string} courseId
+   * @param {string} professorId the logged-in professor
+   * @returns {Promise<{ courseId: string, maxAbsences: number, students: object[] }>}
+   * @throws NotFoundError, ForbiddenError, InvalidInputError
+   */
+  getAtRiskStudents(courseId, professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * The limit standing of the given students (only those with an ACTIVE enrollment) in a course.
+   * Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
+   * @param {string} courseId
+   * @param {string[]} studentIds
+   * @returns {Promise<{ course: object, students: object[] }>}
+   * @throws NotFoundError, InvalidInputError
+   */
+  getLimitStandings(courseId, studentIds) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Admin: every course's attendance rate and how many students are near or over the limit.
+   * @returns {Promise<{ generatedAt: Date, attendanceRate: number | null,
+   *   courses: import('./CourseOverview.js').CourseOverview[] }>}
+   */
+  getUniversityOverview() {
     throw new Error('Not implemented');
   }
 

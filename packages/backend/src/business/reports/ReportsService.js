@@ -7,6 +7,8 @@ import {
 import { AttendanceCalculator } from './AttendanceCalculator.js';
 import { AttendanceReport } from './AttendanceReport.js';
 import { CourseAttendance } from './CourseAttendance.js';
+import { CourseOverview } from './CourseOverview.js';
+import { CourseTrends } from './CourseTrends.js';
 import { ExportFile } from './ExportFile.js';
 import { IReportsService } from './IReportsService.js';
 import { LimitStatus } from './LimitStatus.js';
@@ -14,6 +16,10 @@ import { StudentSummary } from './StudentSummary.js';
 
 /** The limit counts for the whole course, so records are read from the very beginning up to `to`. */
 const MIN_DATE = new Date(0);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Order of the at-risk list: over the limit first, then near it. */
+const RISK_ORDER = { [LimitStatus.OVER_LIMIT]: 0, [LimitStatus.WARNING]: 1 };
 
 /**
  * Applies the rules of the reports module (DDD 8.2, op-specs 9-2 to 9-4).
@@ -159,6 +165,146 @@ export class ReportsService extends IReportsService {
       .sort((a, b) => a.courseName.localeCompare(b.courseName, 'sq'));
   }
 
+  async getCourseTrends(courseId, professorId) {
+    if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
+    const course = await this.#checkTeacher(courseId, professorId);
+    const now = this.#now();
+    const closed = await this.#closedRecords(await this.#attendance.getRecords(courseId, MIN_DATE, now));
+
+    /** Groups the records by a key and computes, for each group, the counts and the rate. */
+    const group = (keyOf) => {
+      const groups = new Map();
+      for (const item of closed) {
+        const key = keyOf(item.session);
+        const entry = groups.get(key) ?? { sessions: new Set(), records: [] };
+        entry.sessions.add(item.session.id);
+        entry.records.push(item.record);
+        groups.set(key, entry);
+      }
+      return [...groups].map(([key, { sessions, records }]) => ({
+        key,
+        sessions: sessions.size,
+        records,
+        attendanceRate: this.#calculator.attendanceRate(records),
+      }));
+    };
+
+    const weeks = group((session) => isoDay(mondayOf(session.date)))
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map(({ key, sessions, records, attendanceRate }) => ({
+        weekStart: key,
+        sessions,
+        present: this.#calculator.countByStatus(records, AttendanceStatus.PRESENT),
+        late: this.#calculator.countByStatus(records, AttendanceStatus.LATE),
+        absent: this.#calculator.countByStatus(records, AttendanceStatus.ABSENT),
+        excused: this.#calculator.countByStatus(records, AttendanceStatus.EXCUSED),
+        attendanceRate,
+      }));
+
+    // session.date is a calendar day (stored as UTC midnight); startTime is a moment, read in server time.
+    const heatmap = group((session) => `${weekdayOf(session.date)}-${session.startTime.getHours()}`)
+      .map(({ key, sessions, attendanceRate }) => {
+        const [weekday, hour] = key.split('-').map(Number);
+        return { weekday, hour, sessions, attendanceRate };
+      })
+      .sort((a, b) => a.weekday - b.weekday || a.hour - b.hour);
+
+    return new CourseTrends({
+      courseId: course.id,
+      courseCode: course.code,
+      courseName: course.name,
+      generatedAt: now,
+      attendanceRate: this.#calculator.attendanceRate(closed.map(({ record }) => record)),
+      weeks,
+      heatmap,
+    });
+  }
+
+  async getAtRiskStudents(courseId, professorId) {
+    if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
+    const course = await this.#checkTeacher(courseId, professorId);
+    const students = await this.#standings(course, await this.#repository.findActiveStudents(courseId));
+    return {
+      courseId: course.id,
+      maxAbsences: course.maxAbsences,
+      students: students
+        .filter((s) => s.limitStatus !== LimitStatus.OK)
+        .sort(
+          (a, b) =>
+            RISK_ORDER[a.limitStatus] - RISK_ORDER[b.limitStatus] ||
+            b.unexcusedAbsences - a.unexcusedAbsences ||
+            a.fullName.localeCompare(b.fullName, 'sq'),
+        ),
+    };
+  }
+
+  async getLimitStandings(courseId, studentIds) {
+    if (!courseId) throw new InvalidInputError('Mungon lënda.');
+    const course = await this.#repository.findCourse(courseId);
+    if (!course) throw new NotFoundError('Lënda nuk u gjet.');
+    const wanted = new Set(studentIds);
+    const students = (await this.#repository.findActiveStudents(courseId)).filter((s) => wanted.has(s.id));
+    return { course, students: await this.#standings(course, students) };
+  }
+
+  async getUniversityOverview() {
+    const now = this.#now();
+    const courses = await this.#repository.findAllCoursesWithStudents();
+    const rows = [];
+    const allRecords = [];
+    // One course after the other, so a big university does not open hundreds of queries at once.
+    for (const course of courses) {
+      const closed = await this.#closedRecords(await this.#attendance.getRecords(course.id, MIN_DATE, now));
+      const records = closed.map(({ record }) => record);
+      allRecords.push(...records);
+      const statuses = course.studentIds.map((studentId) =>
+        this.#calculator.limitStatus(
+          this.#calculator.unexcusedAbsences(records.filter((r) => r.studentId === studentId)),
+          course.maxAbsences,
+        ),
+      );
+      rows.push(
+        new CourseOverview({
+          courseId: course.id,
+          courseCode: course.code,
+          courseName: course.name,
+          professors: course.professors,
+          students: course.studentIds.length,
+          closedSessions: new Set(closed.map(({ session }) => session.id)).size,
+          attendanceRate: this.#calculator.attendanceRate(records),
+          studentsWarning: statuses.filter((x) => x === LimitStatus.WARNING).length,
+          studentsOverLimit: statuses.filter((x) => x === LimitStatus.OVER_LIMIT).length,
+        }),
+      );
+    }
+    return { generatedAt: now, attendanceRate: this.#calculator.attendanceRate(allRecords), courses: rows };
+  }
+
+  /**
+   * Each student's unexcused absences over every CLOSED session of the course up to now,
+   * and the resulting LimitStatus. One getRecords() call for the whole course.
+   * @param {{ id: string, maxAbsences: number }} course
+   * @param {{ id: string, studentNumber: string | null, firstName: string, lastName: string }[]} students
+   */
+  async #standings(course, students) {
+    if (students.length === 0) return [];
+    const closed = await this.#closedRecords(await this.#attendance.getRecords(course.id, MIN_DATE, this.#now()));
+    return students.map((student) => {
+      const m = this.#calculator.unexcusedAbsences(
+        closed.filter(({ record }) => record.studentId === student.id).map(({ record }) => record),
+      );
+      return {
+        studentId: student.id,
+        studentNumber: student.studentNumber ?? '',
+        fullName: `${student.firstName} ${student.lastName}`,
+        unexcusedAbsences: m,
+        maxAbsences: course.maxAbsences,
+        remaining: course.maxAbsences - m,
+        limitStatus: this.#calculator.limitStatus(m, course.maxAbsences),
+      };
+    });
+  }
+
   /** NotFoundError if the course does not exist, ForbiddenError if the professor does not teach it. */
   async #checkTeacher(courseId, professorId) {
     const course = await this.#repository.findCourse(courseId);
@@ -190,4 +336,14 @@ function isValidDate(d) {
 /** @param {Date} d @returns {string} YYYY-MM-DD */
 function isoDay(d) {
   return d.toISOString().slice(0, 10);
+}
+
+/** @param {Date} day a calendar day at UTC midnight @returns {number} 0 = Monday … 6 = Sunday */
+function weekdayOf(day) {
+  return (day.getUTCDay() + 6) % 7;
+}
+
+/** @param {Date} day a calendar day at UTC midnight @returns {Date} the Monday of its week */
+function mondayOf(day) {
+  return new Date(day.getTime() - weekdayOf(day) * DAY_MS);
 }

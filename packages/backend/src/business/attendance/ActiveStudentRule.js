@@ -1,5 +1,5 @@
 import { ScanRejectReason } from '@attendly/shared';
-import { ScanRejectedError } from '../../common/http/error-handler.js';
+import { ScanRejectedError } from './ScanRejectedError.js';
 import { ScanRule } from './ScanRule.js';
 
 export class ActiveStudentRule extends ScanRule {

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import CourseInsights from './CourseInsights.jsx';
 import { LIMIT_COLOR, LIMIT_TEXT, formatDate, formatRate, toInputDate } from './labels.js';
 import { downloadReport, getCourseReport, getMyCourses } from './reports-api.js';
+import './reports.css';
 
 const cell = { padding: '4px 10px', borderBottom: '1px solid var(--border)' };
 
@@ -14,7 +16,8 @@ function defaultPeriod() {
 
 /**
  * The professor's report page (FR-10, FR-11): choose a course and a period, see the table of
- * students with their attendance and limit status, and download the report as CSV or PDF.
+ * students with their attendance and limit status, and download the report as CSV, PDF or XLSX.
+ * Below it, the chosen course's dashboard (CourseInsights): students at risk, trend and heatmap.
  */
 export default function ReportsPage() {
   const [courses, setCourses] = useState(null);
@@ -90,6 +93,9 @@ export default function ReportsPage() {
           <button type="button" disabled={!canRequest} onClick={() => run(() => downloadReport(courseId, from, to, 'pdf'))}>
             Shkarko PDF
           </button>
+          <button type="button" disabled={!canRequest} onClick={() => run(() => downloadReport(courseId, from, to, 'xlsx'))}>
+            Shkarko Excel
+          </button>
         </form>
       )}
 
@@ -147,6 +153,8 @@ export default function ReportsPage() {
           )}
         </>
       )}
+
+      {courseId && <CourseInsights key={courseId} courseId={courseId} />}
     </section>
   );
 }
