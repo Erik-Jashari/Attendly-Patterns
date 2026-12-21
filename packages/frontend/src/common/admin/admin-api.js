@@ -86,7 +86,12 @@ export function formatDateTime(value) {
   return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-/** A DATE column ("2026-10-01T00:00:00.000Z") as "2026-10-01". */
+/** A DATE column ("2026-10-01T00:00:00.000Z") as "2026-10-01" (what <input type="date"> needs). */
 export function isoDay(value) {
   return value ? String(value).slice(0, 10) : '';
+}
+
+/** A DATE column as "01.10.2026", for reading. */
+export function formatDay(value) {
+  return isoDay(value).split('-').reverse().join('.');
 }

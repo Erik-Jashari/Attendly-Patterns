@@ -331,6 +331,8 @@ code {
 .app-tabs-inner {
   display: flex;
   gap: 4px;
+  overflow-x: auto; /* the admin's 7 tabs scroll sideways on a phone */
+  scrollbar-width: none;
 }
 .app-tabs button {
   background: transparent;
@@ -490,7 +492,7 @@ code {
     display: none;
   }
   .app-tabs button {
-    flex: 1;
+    flex: 1 0 auto;
     padding-inline: 8px;
   }
 }

@@ -106,6 +106,12 @@ export default function AdminRoomsPage() {
             Kapaciteti
             <input type="number" min="1" value={form.capacity} onChange={set('capacity')} />
           </label>
+          <h4 className="admin-wide admin-group">Vendndodhja (për lëndët që kërkojnë GPS)</h4>
+          <div className="admin-actions admin-wide">
+            <button type="button" className="btn-secondary" onClick={useMyLocation} disabled={locating}>
+              {locating ? 'Duke marrë vendndodhjen…' : 'Përdor vendndodhjen time'}
+            </button>
+          </div>
           <label>
             Gjerësia (lat)
             <input type="number" step="any" min="-90" max="90" value={form.latitude} onChange={set('latitude')} />
@@ -119,9 +125,6 @@ export default function AdminRoomsPage() {
             <input type="number" min="10" max="1000" required value={form.radiusMeters} onChange={set('radiusMeters')} />
           </label>
           <div className="admin-actions admin-wide">
-            <button type="button" className="btn-secondary" onClick={useMyLocation} disabled={locating}>
-              {locating ? 'Duke marrë vendndodhjen…' : 'Përdor vendndodhjen time'}
-            </button>
             <button type="submit">Ruaj</button>
             <button type="button" className="btn-secondary" onClick={() => setEditing(null)}>
               Anulo
@@ -136,11 +139,9 @@ export default function AdminRoomsPage() {
           <thead>
             <tr>
               <th>Salla</th>
-              <th>Ndërtesa</th>
-              <th>Vendndodhja</th>
-              <th>Rrezja</th>
               <th>Kapaciteti</th>
-              <th>Veprime</th>
+              <th>Vendndodhja</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -148,19 +149,18 @@ export default function AdminRoomsPage() {
               <tr key={room.id}>
                 <td>
                   <strong>{room.name}</strong>
+                  {room.building && <div className="muted admin-sub">{room.building}</div>}
                 </td>
-                <td>{room.building ?? '—'}</td>
+                <td>{room.capacity ?? '—'}</td>
                 <td>
                   {room.latitude !== null ? (
                     <a href={`https://www.openstreetmap.org/?mlat=${room.latitude}&mlon=${room.longitude}#map=19/${room.latitude}/${room.longitude}`} target="_blank" rel="noreferrer">
-                      {room.latitude.toFixed(5)}, {room.longitude.toFixed(5)}
+                      Shih në hartë
                     </a>
                   ) : (
                     <span className="badge badge-warn">Pa vendndodhje</span>
                   )}
                 </td>
-                <td>{room.radiusMeters} m</td>
-                <td>{room.capacity ?? '—'}</td>
                 <td>
                   <div className="admin-row-actions">
                     <button type="button" className="btn-secondary" onClick={() => edit(room)}>

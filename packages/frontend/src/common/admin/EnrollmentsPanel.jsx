@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from './admin-api.js';
 import CsvImportPanel from './CsvImportPanel.jsx';
+import { useScrollIntoView } from './useScrollIntoView.js';
 
-/** The students of one course: list, enroll by email/student number or CSV, drop. */
+/** The students of one course: list and drop; "Shto studentë" opens enrolling by email/number or CSV. */
 export default function EnrollmentsPanel({ course, onChanged }) {
   const [enrollments, setEnrollments] = useState([]);
   const [identifiers, setIdentifiers] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const panelRef = useScrollIntoView();
 
   useEffect(() => {
     let active = true;
@@ -54,49 +57,58 @@ export default function EnrollmentsPanel({ course, onChanged }) {
   const active = enrollments.filter((e) => e.status === 'ACTIVE');
 
   return (
-    <section className="card admin-page">
-      <h3>
-        Studentët e {course.code} · {course.name} ({active.length})
-      </h3>
+    <section className="card admin-page" ref={panelRef}>
+      <div className="admin-head">
+        <h3>
+          Studentët e {course.code} ({active.length})
+        </h3>
+        <button type="button" className="btn-secondary" aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
+          {adding ? 'Mbyll' : 'Shto studentë'}
+        </button>
+      </div>
 
-      <form className="admin-form" onSubmit={handleEnroll}>
-        <label className="admin-wide">
-          Regjistro studentë (email ose numër studenti, një për rresht)
-          <textarea rows={3} value={identifiers} onChange={(e) => setIdentifiers(e.target.value)} />
-        </label>
-        <div className="admin-actions admin-wide">
-          <button type="submit" disabled={!identifiers.trim()}>
-            Regjistro
-          </button>
-        </div>
-      </form>
-      {result?.errors.length > 0 && (
-        <div className="alert alert-error">
-          Askush nuk u regjistrua:
-          <ul className="admin-errors">
-            {result.errors.map((e, i) => (
-              <li key={i}>{e.message}</li>
-            ))}
-          </ul>
+      {error && <p className="alert alert-error">{error}</p>}
+      {adding && (
+        <div className="admin-page">
+          <form className="admin-form" onSubmit={handleEnroll}>
+            <label className="admin-wide">
+              Regjistro studentë (email ose numër studenti, një për rresht)
+              <textarea rows={3} value={identifiers} onChange={(e) => setIdentifiers(e.target.value)} />
+            </label>
+            <div className="admin-actions admin-wide">
+              <button type="submit" disabled={!identifiers.trim()}>
+                Regjistro
+              </button>
+            </div>
+          </form>
+          {result?.errors.length > 0 && (
+            <div className="alert alert-error">
+              Askush nuk u regjistrua:
+              <ul className="admin-errors">
+                {result.errors.map((e, i) => (
+                  <li key={i}>{e.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {result?.enrolled > 0 && <p className="alert alert-ok">U regjistruan {result.enrolled} studentë.</p>}
+
+          <CsvImportPanel
+            title="Regjistro me CSV"
+            help={
+              <>
+                Një kolonë <code>email</code> ose <code>numri i studentit</code>. Nëse një rresht ka gabim, askush nuk regjistrohet.
+              </>
+            }
+            onImport={async (csv) => {
+              const response = await adminApi.importEnrollments(course.id, csv);
+              if (response.enrolled > 0) changed();
+              return response;
+            }}
+            renderResult={(r) => <p className="alert alert-ok">U regjistruan {r.enrolled} studentë.</p>}
+          />
         </div>
       )}
-      {result?.enrolled > 0 && <p className="alert alert-ok">U regjistruan {result.enrolled} studentë.</p>}
-      {error && <p className="alert alert-error">{error}</p>}
-
-      <CsvImportPanel
-        title="Regjistro me CSV"
-        help={
-          <>
-            Një kolonë <code>email</code> ose <code>numri i studentit</code>. Nëse një rresht ka gabim, askush nuk regjistrohet.
-          </>
-        }
-        onImport={async (csv) => {
-          const response = await adminApi.importEnrollments(course.id, csv);
-          if (response.enrolled > 0) changed();
-          return response;
-        }}
-        renderResult={(r) => <p className="alert alert-ok">U regjistruan {r.enrolled} studentë.</p>}
-      />
 
       <div className="table-wrap">
         <table className="admin-table">
@@ -104,8 +116,6 @@ export default function EnrollmentsPanel({ course, onChanged }) {
             <tr>
               <th>Studenti</th>
               <th>Numri</th>
-              <th>Email</th>
-              <th>Statusi</th>
               <th />
             </tr>
           </thead>
@@ -114,15 +124,11 @@ export default function EnrollmentsPanel({ course, onChanged }) {
               <tr key={student.id}>
                 <td>
                   {student.firstName} {student.lastName}
+                  <div className="muted admin-sub">{student.email}</div>
                 </td>
                 <td>{student.studentNumber ?? '—'}</td>
-                <td>{student.email}</td>
-                <td>
-                  <span className={`badge ${status === 'ACTIVE' ? 'badge-ok' : ''}`}>
-                    {status === 'ACTIVE' ? 'I regjistruar' : 'I çregjistruar'}
-                  </span>
-                </td>
-                <td>
+                <td className="admin-end">
+                  {status !== 'ACTIVE' && <span className="badge">I çregjistruar</span>}
                   {status === 'ACTIVE' && (
                     <button type="button" className="btn-danger" onClick={() => handleDrop(student)}>
                       Çregjistro
@@ -133,7 +139,7 @@ export default function EnrollmentsPanel({ course, onChanged }) {
             ))}
             {enrollments.length === 0 && (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={3} className="muted">
                   Nuk ka studentë.
                 </td>
               </tr>

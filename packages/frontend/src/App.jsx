@@ -37,12 +37,12 @@ const PAGES = {
     { id: AppPage.REPORTS, label: 'Raportet', Page: ReportsPage },
   ],
   [UserRole.ADMIN]: [
+    { label: 'Universiteti', Page: UniversityOverviewPage },
     { label: 'Përdoruesit', Page: AdminUsersPage },
     { label: 'Lëndët', Page: AdminCoursesPage },
-    { label: 'Sallat', Page: AdminRoomsPage },
-    { label: 'Semestrat', Page: AdminSemestersPage },
     { label: 'Orari', Page: AdminTimetablePage },
-    { label: 'Universiteti', Page: UniversityOverviewPage },
+    { label: 'Semestrat', Page: AdminSemestersPage },
+    { label: 'Sallat', Page: AdminRoomsPage },
     { label: 'Auditimi', Page: AdminAuditPage },
   ],
 };

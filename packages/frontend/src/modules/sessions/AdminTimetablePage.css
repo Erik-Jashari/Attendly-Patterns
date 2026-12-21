@@ -11,6 +11,10 @@
   font-size: 14px;
 }
 
+.tt-empty {
+  margin: 0;
+}
+
 /* ---------- the week: one column per day ---------- */
 .tt-week {
   display: grid;

@@ -20,6 +20,12 @@ export const LIMIT_COLOR = {
   [LimitStatus.OVER_LIMIT]: 'crimson',
 };
 
+export const LIMIT_BADGE = {
+  [LimitStatus.OK]: 'badge badge-ok',
+  [LimitStatus.WARNING]: 'badge badge-warn',
+  [LimitStatus.OVER_LIMIT]: 'badge badge-danger',
+};
+
 /** @param {number | null} rate */
 export const formatRate = (rate) => (rate === null || rate === undefined ? '–' : `${rate}%`);
 

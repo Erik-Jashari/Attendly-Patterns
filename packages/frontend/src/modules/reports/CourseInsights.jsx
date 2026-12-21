@@ -1,3 +1,4 @@
+import { LimitStatus } from '@attendly/shared';
 import { useEffect, useState } from 'react';
 import AtRiskTable from './AtRiskTable.jsx';
 import AttendanceHeatmap from './AttendanceHeatmap.jsx';
@@ -6,8 +7,8 @@ import { getAtRiskStudents, getCourseTrends } from './reports-api.js';
 import TrendsChart from './TrendsChart.jsx';
 
 /**
- * The course's dashboard under the report form: students at risk, the weekly trend and the
- * weekday × hour heatmap, over every closed session up to today.
+ * The course's overview, over every closed session up to today: four headline numbers, then the
+ * weekly trend next to the students at risk. The weekday × hour heatmap is collapsed at the end.
  * ReportsPage renders it with key={courseId}, so choosing another course starts it fresh.
  * @param {{ courseId: string }} props
  */
@@ -35,27 +36,44 @@ export default function CourseInsights({ courseId }) {
   if (!data) return <p className="muted">Duke ngarkuar prirjet…</p>;
 
   const { trends, atRisk } = data;
+  const count = (status) => atRisk.students.filter((s) => s.limitStatus === status).length;
+  const tiles = [
+    { label: 'Prezenca mesatare', value: formatRate(trends.attendanceRate) },
+    { label: 'Seanca të mbyllura', value: trends.weeks.reduce((total, w) => total + w.sessions, 0) },
+    { label: 'Studentë afër limitit', value: count(LimitStatus.WARNING) },
+    { label: 'Studentë mbi limitin', value: count(LimitStatus.OVER_LIMIT) },
+  ];
+
   return (
-    <div className="rp-insights">
-      <section className="card">
-        <h3 className="rp-card-title">Studentët afër ose mbi limitin</h3>
-        <p className="muted rp-card-sub">Limiti i lëndës: {atRisk.maxAbsences} mungesa të paarsyetuara.</p>
-        <AtRiskTable atRisk={atRisk} />
-      </section>
+    <>
+      <div className="rp-tiles">
+        {tiles.map(({ label, value }) => (
+          <div key={label} className="card rp-tile">
+            <span className="rp-tile-label">{label}</span>
+            <span className="rp-tile-value">{value}</span>
+          </div>
+        ))}
+      </div>
 
-      <section className="card">
-        <h3 className="rp-card-title">Prirja javore e prezencës</h3>
-        <p className="muted rp-card-sub">
-          Të gjitha seancat e mbyllura deri sot · mesatarja <strong>{formatRate(trends.attendanceRate)}</strong>
-        </p>
-        <TrendsChart weeks={trends.weeks} />
-      </section>
+      <div className="rp-columns">
+        <section className="card">
+          <h3 className="rp-card-title">Prezenca sipas javëve</h3>
+          <p className="muted rp-card-sub">Të gjitha seancat e mbyllura deri sot.</p>
+          <TrendsChart weeks={trends.weeks} />
+        </section>
 
-      <section className="card">
-        <h3 className="rp-card-title">Prezenca sipas ditës dhe orës</h3>
+        <section className="card">
+          <h3 className="rp-card-title">Studentët në rrezik</h3>
+          <p className="muted rp-card-sub">Lejohen {atRisk.maxAbsences} mungesa të paarsyetuara.</p>
+          <AtRiskTable atRisk={atRisk} />
+        </section>
+      </div>
+
+      <details className="card rp-more">
+        <summary>Prezenca sipas ditës dhe orës</summary>
         <p className="muted rp-card-sub">Sa më e errët kutia, aq më e lartë prezenca.</p>
         <AttendanceHeatmap cells={trends.heatmap} />
-      </section>
-    </div>
+      </details>
+    </>
   );
 }

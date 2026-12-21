@@ -71,6 +71,11 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 | **Semesters** | Start and end dates and **holidays** (no sessions are created on them) |
 | **Audit log** | Filterable, paginated view of the audit log |
 
+- The tabs start with the overview: Universiteti, Përdoruesit, Lëndët, Orari, Semestrat, Sallat, Auditimi.
+- Each page keeps its list short, and the rarer things open on demand:
+  - **Users:** one **"Menaxho"** button per row opens the user's data and the account actions that apply to them (new password, unlock, reset device, reset 2FA, unlink, deactivate), each with a line that says when it is needed.
+  - **Courses:** the edit form and the student list open one at a time; enrolling is behind **"Shto studentë"**.
+  - **Audit log:** actions are written in Albanian ("Kyçje e dështuar"), suspicious ones are highlighted, and the code, object, values and IP address are behind **"Detaje"**.
 - Every admin action is recorded in the audit log.
 - Classes: `UserAdminService`, `CourseAdminService`, `CampusAdminService`, `StudentCsvImporter`, `CsvTable`, `AdminAuditService`, the `Admin*Repository` classes, `AdminRoutes`, and the frontend pages in `frontend/src/common/admin/`.
 
@@ -207,16 +212,18 @@ In v1 the reports module answered one question: the table of a course for a peri
 - Class: `XlsxReportExporter` (library `exceljs`).
 
 ### The professor's course dashboard
-Under the report form, for the chosen course, over every closed session up to today:
-- **Students near or over the limit:** over the limit first, then the most absences. Each row shows absences / limit, how many are left, and the state as a written label (never colour alone).
+At the top of the reports page, for the chosen course, over every closed session up to today:
+- **Four headline numbers:** average attendance, closed sessions, students near the limit and over it.
+- **Students at risk** (next to the trend): over the limit first, then the most absences. Each row shows absences / limit and the state as a written label (never colour alone).
 - **Weekly trend:** a line chart of the attendance rate per week (weeks start on Monday). Hovering a week shows its sessions and counts, and **"Shfaq si tabelë"** shows the same numbers as a table.
-- **Heatmap by weekday and start hour:** darker = higher attendance, so weak slots (e.g. Thursday mornings) stand out. Hovering or focusing a cell shows its numbers.
+- **Heatmap by weekday and start hour** (collapsed until opened): darker = higher attendance, so weak slots (e.g. Thursday mornings) stand out. Hovering or focusing a cell shows its numbers.
+- The **report for a period** (student table and the Excel, PDF and CSV downloads) is its own card at the end; its dates apply only to that card.
 - The charts use `recharts` and load only when a reports page is opened, so the scan page on a phone stays light.
-- Classes: `CourseTrends`, `ReportsService.getCourseTrends` and `getAtRiskStudents`, `CourseInsights`, `TrendsChart`, `AttendanceHeatmap`, `AtRiskTable`.
+- Classes: `CourseTrends`, `ReportsService.getCourseTrends` and `getAtRiskStudents`, `CourseInsights`, `TrendsChart`, `AttendanceHeatmap`, `AtRiskTable`, `CourseReportPanel`.
 
 ### The admin's university overview
-- New admin tab **"Universiteti"**: the average attendance, the number of courses, students near the limit and over it, a bar chart of each course's rate (lowest first, so problems stand out) and a full table with professors, students and closed sessions.
-- Classes: `CourseOverview`, `ReportsService.getUniversityOverview`, `UniversityOverviewPage`.
+- New admin tab **"Universiteti"**: the average attendance, the number of courses, students near the limit and over it, then one table with a row per course: its attendance rate as a bar (lowest first, so problems stand out), its professors, students and closed sessions, and how many students are at risk.
+- Classes: `CourseOverview`, `ReportsService.getUniversityOverview`, `UniversityOverviewPage`, `CourseRateBar`.
 
 ### Early warnings about the absence limit
 - After **every new absence** (a session closes and the missing students become ABSENT, or the professor marks someone ABSENT by hand), the student's standing is checked:

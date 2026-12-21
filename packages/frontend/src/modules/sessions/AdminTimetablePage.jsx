@@ -1,6 +1,6 @@
 import { SessionStatus, WEEKDAYS } from '@attendly/shared';
 import { useEffect, useMemo, useState } from 'react';
-import { adminApi, formatDateTime } from '../../common/admin/admin-api.js';
+import { adminApi, formatDateTime, formatDay } from '../../common/admin/admin-api.js';
 import '../../common/admin/admin.css';
 import './AdminTimetablePage.css';
 import { timetableApi } from './sessions-api.js';
@@ -101,10 +101,10 @@ export default function AdminTimetablePage() {
         setSemesters(semesterList);
         setAllCourses(courseList);
         setRooms(roomList);
-        // Start with the semester that contains today, else the newest.
+        // Start with the semester that contains today (one with courses first), else the newest.
         const today = localDay();
-        const current = semesterList.find((s) => s.startDate.slice(0, 10) <= today && today <= s.endDate.slice(0, 10));
-        setSemesterId((current ?? semesterList[0])?.id ?? '');
+        const current = semesterList.filter((s) => s.startDate.slice(0, 10) <= today && today <= s.endDate.slice(0, 10));
+        setSemesterId((current.find((s) => s.courseCount > 0) ?? current[0] ?? semesterList[0])?.id ?? '');
       })
       .catch((err) => active && setMessage({ ok: false, text: err.message }));
     return () => {
@@ -150,6 +150,12 @@ export default function AdminTimetablePage() {
       setMessage({ ok: false, text: err.message });
       return false;
     }
+  }
+
+  /** Closes the slot form too: its slot belongs to the previous semester. */
+  function pickSemester(event) {
+    setEditing(null);
+    setSemesterId(event.target.value);
   }
 
   function editSlot(slot) {
@@ -200,7 +206,7 @@ export default function AdminTimetablePage() {
         <div className="admin-actions">
           <label className="tt-semester">
             Semestri
-            <select value={semesterId} onChange={(e) => setSemesterId(e.target.value)}>
+            <select value={semesterId} onChange={pickSemester}>
               {semesters.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -219,8 +225,8 @@ export default function AdminTimetablePage() {
 
       {semester && (
         <p className="muted tt-hint">
-          {semester.startDate.slice(0, 10)} – {semester.endDate.slice(0, 10)} · {semester.holidays.length} ditë pushimi.
-          &quot;Gjenero seancat&quot; krijon seancat nga sot deri në fund të semestrit; mund të klikohet sa herë të doni.
+          {formatDay(semester.startDate)} – {formatDay(semester.endDate)}. Shtoni orët e javës, pastaj &quot;Gjenero seancat&quot; i
+          krijon seancat deri në fund të semestrit.
         </p>
       )}
       {message && <p className={`alert ${message.ok ? 'alert-ok' : 'alert-error'}`}>{message.text}</p>}
@@ -262,31 +268,35 @@ export default function AdminTimetablePage() {
         </form>
       )}
 
-      <div className="tt-week" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(140px, 1fr))` }}>
-        {days.map((day) => (
-          <div key={day.value} className="tt-day">
-            <h3>{day.label}</h3>
-            {slots
-              .filter((s) => s.weekday === day.value)
-              .map((slot) => (
-                <button
-                  key={slot.id}
-                  type="button"
-                  className={`tt-slot${editing?.id === slot.id ? ' tt-slot-active' : ''}`}
-                  onClick={() => editSlot(slot)}
-                  title="Kliko për ta ndryshuar"
-                >
-                  <span className="tt-slot-time">
-                    {slot.startTime}–{slot.endTime}
-                  </span>
-                  <strong>{slot.courseCode}</strong>
-                  <span>Salla {slot.roomName}</span>
-                  <span className="tt-slot-prof">{slot.professorName}</span>
-                </button>
-              ))}
-          </div>
-        ))}
-      </div>
+      {slots.length === 0 ? (
+        <p className="card muted tt-empty">Ky semestër nuk ka ende orë në orar.</p>
+      ) : (
+        <div className="tt-week" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(140px, 1fr))` }}>
+          {days.map((day) => (
+            <div key={day.value} className="tt-day">
+              <h3>{day.label}</h3>
+              {slots
+                .filter((s) => s.weekday === day.value)
+                .map((slot) => (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    className={`tt-slot${editing?.id === slot.id ? ' tt-slot-active' : ''}`}
+                    onClick={() => editSlot(slot)}
+                    title="Kliko për ta ndryshuar"
+                  >
+                    <span className="tt-slot-time">
+                      {slot.startTime}–{slot.endTime}
+                    </span>
+                    <strong>{slot.courseCode}</strong>
+                    <span>Salla {slot.roomName}</span>
+                    <span className="tt-slot-prof">{slot.professorName}</span>
+                  </button>
+                ))}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="admin-head tt-upcoming-head">
         <h3>Seancat e {UPCOMING_DAYS} ditëve të ardhshme</h3>
@@ -335,7 +345,7 @@ export default function AdminTimetablePage() {
               <th>Lënda</th>
               <th>Salla</th>
               <th>Gjendja</th>
-              <th>Veprime</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -362,7 +372,7 @@ export default function AdminTimetablePage() {
                     <span className={badgeClass}>{badgeText}</span>
                     {session.cancelReason && <div className="muted tt-reason">{session.cancelReason}</div>}
                   </td>
-                  <td>
+                  <td className="admin-end">
                     {session.status === SessionStatus.SCHEDULED && (
                       <button type="button" className="btn-danger" onClick={() => cancel(session)}>
                         Anulo

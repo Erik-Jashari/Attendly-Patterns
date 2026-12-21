@@ -48,9 +48,11 @@
 .admin-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 .admin-actions button,
+.admin-head button,
 .admin-table td button {
   padding: 5px 10px;
   font-size: 13px;
@@ -91,11 +93,18 @@
   justify-content: flex-end;
 }
 .admin-details {
-  font-family: var(--mono);
-  font-size: 12px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.admin-details dt {
   color: var(--muted);
-  max-width: 340px;
-  word-break: break-word;
+}
+.admin-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .admin-split {
   display: grid;
@@ -120,4 +129,48 @@
 }
 .admin-selected {
   outline: 2px solid var(--ubt-blue);
+}
+.admin-page h3 {
+  margin-top: 0;
+}
+.admin-sub {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.admin-group {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--text-h);
+}
+.admin-table .admin-end {
+  text-align: right;
+}
+.admin-table .admin-row-actions {
+  justify-content: flex-end;
+}
+
+/* The account actions of one user: what it is for on the left, the button on the right. */
+.admin-account-actions {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.admin-account-actions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.admin-account-actions li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.admin-account-actions button {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 13px;
 }

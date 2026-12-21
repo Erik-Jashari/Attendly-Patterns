@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useScrollIntoView } from './useScrollIntoView.js';
 
 const EMPTY = {
   code: '',
@@ -24,6 +25,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
         }
       : EMPTY,
   );
+  const panelRef = useScrollIntoView();
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,7 +60,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
   }
 
   return (
-    <form className="card admin-form" onSubmit={handleSubmit}>
+    <form className="card admin-form" ref={panelRef} onSubmit={handleSubmit}>
       <h3 className="admin-wide">{course ? `Ndrysho: ${course.code}` : 'Lëndë e re'}</h3>
       <label>
         Kodi
@@ -83,6 +85,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
         Kreditet (ECTS)
         <input type="number" min="0" max="60" required value={form.credits} onChange={setNumber('credits')} />
       </label>
+      <h4 className="admin-wide admin-group">Rregullat e prezencës</h4>
       <label>
         Mungesa të lejuara
         <input type="number" min="0" max="100" required value={form.maxAbsences} onChange={setNumber('maxAbsences')} />
@@ -104,7 +107,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
         Skanimi vetëm brenda sallës (GPS)
       </label>
       <div className="admin-wide">
-        <span className="muted">Profesorët</span>
+        <h4 className="admin-group">Profesorët</h4>
         <div className="admin-checklist">
           {professors.map((p) => (
             <label key={p.id}>

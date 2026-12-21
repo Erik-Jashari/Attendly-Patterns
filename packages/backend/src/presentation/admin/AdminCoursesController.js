@@ -11,7 +11,7 @@ const courseFields = {
   justificationDeadlineDays: count(60).optional(),
   lateAfterMinutes: count(180).optional(),
   requireLocation: z.boolean().optional(),
-  semesterId: z.string().uuid().nullish(),
+  semesterId: z.string().max(64).nullish(), // the service checks that it exists
   professorIds: z.array(z.string().min(1)).max(20).optional(),
 };
 

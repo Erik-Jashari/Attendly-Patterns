@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { adminApi, isoDay } from './admin-api.js';
+import { adminApi, formatDay, isoDay } from './admin-api.js';
 import './admin.css';
 
 const EMPTY = { name: '', startDate: '', endDate: '', holidays: '' };
@@ -111,9 +111,8 @@ export default function AdminSemestersPage() {
             <tr>
               <th>Semestri</th>
               <th>Periudha</th>
-              <th>Pushime</th>
               <th>Lëndë</th>
-              <th>Veprime</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -123,9 +122,11 @@ export default function AdminSemestersPage() {
                   <strong>{semester.name}</strong>
                 </td>
                 <td>
-                  {isoDay(semester.startDate)} – {isoDay(semester.endDate)}
+                  {formatDay(semester.startDate)} – {formatDay(semester.endDate)}
+                  {semester.holidays.length > 0 && (
+                    <div className="muted admin-sub">Pushime: {semester.holidays.map(formatDay).join(', ')}</div>
+                  )}
                 </td>
-                <td className="muted">{semester.holidays.map(isoDay).join(', ') || '—'}</td>
                 <td>{semester.courseCount}</td>
                 <td>
                   <div className="admin-row-actions">

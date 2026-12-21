@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react';
 import { adminApi, downloadText, formatDateTime, ROLE_LABELS } from './admin-api.js';
 import CsvImportPanel from './CsvImportPanel.jsx';
+import UserAccountActions from './UserAccountActions.jsx';
 import UserForm from './UserForm.jsx';
 import './admin.css';
 
 const PAGE_SIZE = 25;
 
-/** Users: search, create, CSV import of students, edit, (de)activate, reset password, unlock, unlink. */
+/**
+ * Users: search, create and CSV import of students. "Menaxho" opens one user: the data to edit and
+ * the rarer account actions (UserAccountActions), so the list itself stays short.
+ */
 export default function AdminUsersPage() {
   const [filter, setFilter] = useState({ search: '', role: '', active: '', page: 1 });
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [panel, setPanel] = useState(null); // 'create' | 'import' | {edit: user}
+  const [panel, setPanel] = useState(null); // 'create' | 'import' | {edit: user id}
   const [secret, setSecret] = useState(null); // {who, password}: shown once
   const [reload, setReload] = useState(0);
 
@@ -52,6 +56,29 @@ export default function AdminUsersPage() {
     refresh();
   }
 
+  /** Asks first, then runs the action on `user`. */
+  const confirmed = (question, action) => () => {
+    if (window.confirm(question)) run(action);
+  };
+
+  const accountActions = (user) => ({
+    unlock: () => run(() => adminApi.unlockUser(user.id)),
+    resetPassword: confirmed(`Të vendoset një fjalëkalim i përkohshëm për ${user.email}?`, async () => {
+      const { temporaryPassword } = await adminApi.resetPassword(user.id);
+      setSecret({ who: user.email, password: temporaryPassword });
+    }),
+    resetDevice: confirmed(`Të rivendoset pajisja e ${user.email}? Skanimi i ardhshëm do ta regjistrojë telefonin e ri.`, () =>
+      adminApi.resetDevice(user.id),
+    ),
+    resetMfa: confirmed(`Të çaktivizohet verifikimi me dy hapa për ${user.email}? Përdoruesi çkyçet nga të gjitha pajisjet.`, () =>
+      adminApi.resetMfa(user.id),
+    ),
+    unlink: (provider) => confirmed(`Të shkëputet llogaria ${provider} e ${user.email}?`, () => adminApi.unlinkIdentity(user.id, provider))(),
+    toggle: confirmed(`Të ${user.isActive ? 'çaktivizohet' : 'aktivizohet'} ${user.email}?`, () => adminApi.setUserActive(user.id, !user.isActive)),
+  });
+
+  // Always the fresh row, so the panel follows what an action just changed.
+  const editing = data?.users.find((user) => user.id === panel?.edit);
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
   return (
@@ -79,8 +106,11 @@ export default function AdminUsersPage() {
       )}
 
       {panel === 'create' && <UserForm onSave={handleCreate} onCancel={() => setPanel(null)} />}
-      {panel?.edit && (
-        <UserForm user={panel.edit} onSave={(body) => handleUpdate(panel.edit.id, body)} onCancel={() => setPanel(null)} />
+      {error && <p className="alert alert-error">{error}</p>}
+      {editing && (
+        <UserForm key={editing.id} user={editing} onSave={(body) => handleUpdate(editing.id, body)} onCancel={() => setPanel(null)}>
+          <UserAccountActions user={editing} on={accountActions(editing)} />
+        </UserForm>
       )}
       {panel === 'import' && <StudentImport onDone={refresh} />}
 
@@ -110,19 +140,16 @@ export default function AdminUsersPage() {
         </label>
       </div>
 
-      {error && <p className="alert alert-error">{error}</p>}
-
       {data && (
         <div className="table-wrap">
           <table className="admin-table">
             <thead>
               <tr>
-                <th>Emri</th>
-                <th>Email</th>
+                <th>Përdoruesi</th>
                 <th>Roli</th>
                 <th>Statusi</th>
                 <th>Kyçja e fundit</th>
-                <th>Veprime</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -130,40 +157,13 @@ export default function AdminUsersPage() {
                 <UserRow
                   key={user.id}
                   user={user}
-                  onEdit={() => setPanel({ edit: user })}
-                  onToggle={() => run(() => adminApi.setUserActive(user.id, !user.isActive))}
-                  onReset={() =>
-                    run(async () => {
-                      if (!window.confirm(`Të vendoset një fjalëkalim i përkohshëm për ${user.email}?`)) return;
-                      const { temporaryPassword } = await adminApi.resetPassword(user.id);
-                      setSecret({ who: user.email, password: temporaryPassword });
-                    })
-                  }
-                  onUnlock={() => run(() => adminApi.unlockUser(user.id))}
-                  onResetDevice={() =>
-                    run(async () => {
-                      const question = `Të rivendoset pajisja e ${user.email}? Skanimi i ardhshëm do ta regjistrojë telefonin e ri.`;
-                      if (window.confirm(question)) await adminApi.resetDevice(user.id);
-                    })
-                  }
-                  onResetMfa={() =>
-                    run(async () => {
-                      const question = `Të çaktivizohet verifikimi me dy hapa për ${user.email}? (p.sh. ka humbur telefonin) Përdoruesi çkyçet nga të gjitha pajisjet.`;
-                      if (window.confirm(question)) await adminApi.resetMfa(user.id);
-                    })
-                  }
-                  onUnlink={(provider) =>
-                    run(async () => {
-                      if (window.confirm(`Të shkëputet llogaria ${provider} e ${user.email}?`)) {
-                        await adminApi.unlinkIdentity(user.id, provider);
-                      }
-                    })
-                  }
+                  selected={user.id === editing?.id}
+                  onManage={() => setPanel(user.id === panel?.edit ? null : { edit: user.id })}
                 />
               ))}
               {data.users.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="muted">
+                  <td colSpan={5} className="muted">
                     Asnjë përdorues.
                   </td>
                 </tr>
@@ -190,63 +190,33 @@ export default function AdminUsersPage() {
   );
 }
 
-function UserRow({ user, onEdit, onToggle, onReset, onUnlock, onResetDevice, onResetMfa, onUnlink }) {
+/** One user. The badges show only what needs attention, next to active/inactive. */
+function UserRow({ user, selected, onManage }) {
   const locked = user.lockedUntil && new Date(user.lockedUntil) > new Date();
   return (
-    <tr>
+    <tr className={selected ? 'admin-selected' : undefined}>
       <td>
-        {user.firstName} {user.lastName}
-        {user.studentNumber && <div className="muted">{user.studentNumber}</div>}
+        <strong>
+          {user.firstName} {user.lastName}
+        </strong>
+        <div className="muted admin-sub">
+          {user.email}
+          {user.studentNumber && ` · ${user.studentNumber}`}
+        </div>
       </td>
-      <td>{user.email}</td>
       <td>{ROLE_LABELS[user.role] ?? user.role}</td>
       <td>
         <div className="admin-badges">
           <span className={`badge ${user.isActive ? 'badge-ok' : 'badge-danger'}`}>{user.isActive ? 'Aktiv' : 'Joaktiv'}</span>
           {locked && <span className="badge badge-warn">I bllokuar</span>}
           {user.mustChangePassword && <span className="badge badge-warn">Fjalëkalim i përkohshëm</span>}
-          {!user.hasPassword && <span className="badge">Pa fjalëkalim</span>}
-          {user.totpEnabled && <span className="badge badge-info">2FA</span>}
-          {user.identities.map((identity) => (
-            <span key={identity.provider} className="badge badge-info" title={identity.email}>
-              {identity.provider === 'MICROSOFT' ? 'Microsoft' : 'Google'}
-            </span>
-          ))}
         </div>
       </td>
       <td>{formatDateTime(user.lastLoginAt)}</td>
-      <td>
-        <div className="admin-row-actions">
-          <button type="button" className="btn-secondary" onClick={onEdit}>
-            Ndrysho
-          </button>
-          <button type="button" className={user.isActive ? 'btn-danger' : 'btn-ok'} onClick={onToggle}>
-            {user.isActive ? 'Çaktivizo' : 'Aktivizo'}
-          </button>
-          <button type="button" className="btn-secondary" onClick={onReset}>
-            Fjalëkalim i ri
-          </button>
-          {locked && (
-            <button type="button" className="btn-secondary" onClick={onUnlock}>
-              Zhblloko
-            </button>
-          )}
-          {user.role === 'STUDENT' && (
-            <button type="button" className="btn-secondary" onClick={onResetDevice} title="Studenti ka telefon të ri">
-              Rivendos pajisjen
-            </button>
-          )}
-          {user.totpEnabled && (
-            <button type="button" className="btn-secondary" onClick={onResetMfa} title="Përdoruesi ka humbur telefonin me aplikacionin e autentikimit">
-              Rivendos 2FA
-            </button>
-          )}
-          {user.identities.map((identity) => (
-            <button key={identity.provider} type="button" className="btn-secondary" onClick={() => onUnlink(identity.provider)}>
-              Shkëput {identity.provider === 'MICROSOFT' ? 'Microsoft' : 'Google'}
-            </button>
-          ))}
-        </div>
+      <td className="admin-end">
+        <button type="button" className="btn-secondary" aria-expanded={selected} onClick={onManage}>
+          Menaxho
+        </button>
       </td>
     </tr>
   );

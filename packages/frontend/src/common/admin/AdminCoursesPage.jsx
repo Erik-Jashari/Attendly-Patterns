@@ -9,8 +9,7 @@ export default function AdminCoursesPage() {
   const [courses, setCourses] = useState([]);
   const [semesters, setSemesters] = useState([]);
   const [professors, setProfessors] = useState([]);
-  const [panel, setPanel] = useState(null); // 'create' | {edit: course}
-  const [selectedId, setSelectedId] = useState(null);
+  const [panel, setPanel] = useState(null); // one at a time: 'create' | {edit: course} | {students: course id}
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
 
@@ -42,7 +41,8 @@ export default function AdminCoursesPage() {
     refresh();
   }
 
-  const selected = courses.find((c) => c.id === selectedId);
+  const showForm = panel === 'create' || Boolean(panel?.edit);
+  const selected = courses.find((c) => c.id === panel?.students);
 
   return (
     <section className="admin-page">
@@ -53,7 +53,7 @@ export default function AdminCoursesPage() {
         </button>
       </div>
 
-      {panel && (
+      {showForm && (
         <CourseForm
           key={panel.edit?.id ?? 'new'}
           course={panel.edit}
@@ -69,35 +69,33 @@ export default function AdminCoursesPage() {
         <table className="admin-table">
           <thead>
             <tr>
-              <th>Kodi</th>
-              <th>Emri</th>
+              <th>Lënda</th>
               <th>Semestri</th>
               <th>Profesorët</th>
               <th>Studentë</th>
-              <th>Rregullat</th>
-              <th>Veprime</th>
+              <th />
             </tr>
           </thead>
           <tbody>
             {courses.map((course) => (
-              <tr key={course.id} className={course.id === selectedId ? 'admin-selected' : undefined}>
+              <tr key={course.id} className={course.id === (panel?.students ?? panel?.edit?.id) ? 'admin-selected' : undefined}>
                 <td>
-                  <strong>{course.code}</strong>
+                  <strong>{course.code}</strong> {course.name}
                 </td>
-                <td>{course.name}</td>
                 <td>{course.semester?.name ?? '—'}</td>
                 <td>{course.professors.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || '—'}</td>
                 <td>{course.enrolledCount}</td>
-                <td className="muted">
-                  max {course.maxAbsences} mungesa · vonesë pas {course.lateAfterMinutes} min
-                  {course.requireLocation && ' · GPS'}
-                </td>
                 <td>
                   <div className="admin-row-actions">
                     <button type="button" className="btn-secondary" onClick={() => setPanel({ edit: course })}>
                       Ndrysho
                     </button>
-                    <button type="button" className="btn-secondary" onClick={() => setSelectedId(course.id === selectedId ? null : course.id)}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      aria-expanded={course.id === panel?.students}
+                      onClick={() => setPanel(course.id === panel?.students ? null : { students: course.id })}
+                    >
                       Studentët
                     </button>
                   </div>
@@ -106,7 +104,7 @@ export default function AdminCoursesPage() {
             ))}
             {courses.length === 0 && (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={5} className="muted">
                   Nuk ka ende lëndë.
                 </td>
               </tr>

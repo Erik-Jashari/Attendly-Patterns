@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { adminApi, formatDateTime } from './admin-api.js';
+import { actionText, isSuspicious } from './audit-labels.js';
 import './admin.css';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 
 const AREAS = [
   { value: '', label: 'Të gjitha' },
@@ -13,10 +14,14 @@ const AREAS = [
   { value: 'session.', label: 'Seancat' },
 ];
 
-/** The audit log: who did what and when (read-only, newest first). */
+/**
+ * The audit log: who did what and when (read-only, newest first). "Detaje" opens the technical
+ * part of one entry (action code, object, values, IP address).
+ */
 export default function AdminAuditPage() {
   const [filter, setFilter] = useState({ action: '', from: '', to: '', page: 1 });
   const [data, setData] = useState(null);
+  const [openId, setOpenId] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -76,28 +81,52 @@ export default function AdminAuditPage() {
               <tr>
                 <th>Koha</th>
                 <th>Kush</th>
-                <th>Veprimi</th>
-                <th>Objekti</th>
-                <th>Detaje</th>
-                <th>IP</th>
+                <th>Çfarë</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {data.entries.map((entry) => (
-                <tr key={entry.id}>
-                  <td>{formatDateTime(entry.createdAt)}</td>
-                  <td>{entry.actor ? `${entry.actor.firstName} ${entry.actor.lastName}` : <span className="muted">—</span>}</td>
-                  <td>
-                    <code>{entry.action}</code>
-                  </td>
-                  <td className="muted">{entry.entityType ? `${entry.entityType} ${entry.entityId?.slice(0, 8) ?? ''}` : '—'}</td>
-                  <td className="admin-details">{entry.details ? JSON.stringify(entry.details) : ''}</td>
-                  <td className="muted">{entry.ip ?? '—'}</td>
-                </tr>
+                <Fragment key={entry.id}>
+                  <tr>
+                    <td>{formatDateTime(entry.createdAt)}</td>
+                    <td>
+                      {entry.actor ? (
+                        `${entry.actor.firstName} ${entry.actor.lastName}`
+                      ) : (
+                        <span className="muted">{entry.details?.email ?? '—'}</span>
+                      )}
+                    </td>
+                    <td>
+                      {isSuspicious(entry.action) ? (
+                        <span className="badge badge-warn">{actionText(entry.action)}</span>
+                      ) : (
+                        actionText(entry.action)
+                      )}
+                    </td>
+                    <td className="admin-end">
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        aria-expanded={openId === entry.id}
+                        onClick={() => setOpenId((id) => (id === entry.id ? null : entry.id))}
+                      >
+                        Detaje
+                      </button>
+                    </td>
+                  </tr>
+                  {openId === entry.id && (
+                    <tr>
+                      <td colSpan={4}>
+                        <AuditDetails entry={entry} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
               {data.entries.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="muted">
+                  <td colSpan={4} className="muted">
                     Asnjë regjistrim.
                   </td>
                 </tr>
@@ -121,5 +150,28 @@ export default function AdminAuditPage() {
         </div>
       )}
     </section>
+  );
+}
+
+/** The technical part of one entry. */
+function AuditDetails({ entry }) {
+  const rows = [
+    ['Kodi', entry.action],
+    ['Objekti', entry.entityType && `${entry.entityType} ${entry.entityId ?? ''}`],
+    ['IP', entry.ip],
+    ...Object.entries(entry.details ?? {}).map(([key, value]) => [
+      key,
+      value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value),
+    ]),
+  ].filter(([, value]) => value);
+  return (
+    <dl className="admin-details">
+      {rows.map(([name, value]) => (
+        <Fragment key={name}>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </Fragment>
+      ))}
+    </dl>
   );
 }

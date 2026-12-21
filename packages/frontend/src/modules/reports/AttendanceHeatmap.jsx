@@ -6,7 +6,8 @@ import { formatRate } from './labels.js';
 const pad = (n) => String(n).padStart(2, '0');
 
 /**
- * Attendance by weekday (rows) and start hour (columns): darker blue = higher attendance.
+ * Attendance by weekday (rows) and start hour (columns, only hours that had sessions): darker
+ * blue = higher attendance.
  * Monday to Friday are always shown; the weekend only when it had sessions. Hovering or
  * focusing a cell shows its numbers below the grid.
  * @param {{ cells: Array<{ weekday: number, hour: number, sessions: number, attendanceRate: number | null }> }} props
@@ -15,9 +16,7 @@ export default function AttendanceHeatmap({ cells }) {
   const [active, setActive] = useState(null);
   if (cells.length === 0) return <p className="muted">Ende nuk ka seanca të mbyllura.</p>;
 
-  const hours = cells.map((c) => c.hour);
-  const columns = [];
-  for (let h = Math.min(...hours); h <= Math.max(...hours); h += 1) columns.push(h);
+  const columns = [...new Set(cells.map((c) => c.hour))].sort((a, b) => a - b);
   const rows = [0, 1, 2, 3, 4, 5, 6].filter((d) => d < 5 || cells.some((c) => c.weekday === d));
   const byKey = new Map(cells.map((c) => [`${c.weekday}-${c.hour}`, c]));
   const describe = (c) =>

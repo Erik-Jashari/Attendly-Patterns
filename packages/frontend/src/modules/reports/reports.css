@@ -1,14 +1,70 @@
 /* Reports pages: charts, heatmap, at-risk table, university overview (classes start with "rp-"). */
 
-.rp-page,
-.rp-insights {
+/* minmax(0, 1fr): a wide chart or table must never stretch the page (plain 1fr grows with its content). */
+.rp-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  margin-top: 24px;
   text-align: left;
 }
-.rp-page {
-  margin-top: 0;
+.rp-page h2,
+.rp-page > p {
+  margin: 0;
+}
+.rp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.rp-course {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rp-note {
+  margin: 10px 0 0;
+}
+.rp-field {
+  display: grid;
+  gap: 4px;
+}
+
+/* The trend next to the students at risk; under each other on small screens. */
+.rp-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+}
+@media (max-width: 860px) {
+  .rp-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rp-more summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.rp-report-form,
+.rp-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rp-report-form {
+  align-items: end;
+  gap: 12px;
+}
+.rp-downloads {
+  margin-left: auto;
+}
+.rp-report-result {
+  margin: 20px 0 0;
 }
 
 .rp-card-title {
@@ -48,6 +104,13 @@
 
 .rp-table {
   width: 100%;
+}
+.rp-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rp-small {
+  font-size: 13px;
 }
 
 /* ---------- heatmap ---------- */
@@ -114,11 +177,39 @@
   border-radius: 4px;
 }
 
-/* ---------- university tiles ---------- */
+/* ---------- university: tiles and one row per course ---------- */
+
+.rp-course-cell {
+  min-width: 170px;
+}
+.rp-rate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rp-rate-track {
+  flex: 1;
+  min-width: 80px;
+  max-width: 260px;
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+  background: var(--border);
+  overflow: hidden;
+}
+.rp-rate-fill {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+.rp-risk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 
 .rp-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 16px;
 }
 .rp-tile {

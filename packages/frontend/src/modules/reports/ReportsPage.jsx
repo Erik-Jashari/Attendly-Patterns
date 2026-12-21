@@ -1,30 +1,17 @@
 import { useEffect, useState } from 'react';
 import CourseInsights from './CourseInsights.jsx';
-import { LIMIT_COLOR, LIMIT_TEXT, formatDate, formatRate, toInputDate } from './labels.js';
-import { downloadReport, getCourseReport, getMyCourses } from './reports-api.js';
+import CourseReportPanel from './CourseReportPanel.jsx';
+import { getMyCourses } from './reports-api.js';
 import './reports.css';
 
-const cell = { padding: '4px 10px', borderBottom: '1px solid var(--border)' };
-
-/** Default period: the last 90 days up to today. */
-function defaultPeriod() {
-  const to = new Date();
-  const from = new Date(to);
-  from.setDate(from.getDate() - 90);
-  return { from: toInputDate(from), to: toInputDate(to) };
-}
-
 /**
- * The professor's report page (FR-10, FR-11): choose a course and a period, see the table of
- * students with their attendance and limit status, and download the report as CSV, PDF or XLSX.
- * Below it, the chosen course's dashboard (CourseInsights): students at risk, trend and heatmap.
+ * The professor's report page (FR-10, FR-11). The course chosen at the top applies to the whole page:
+ * first its overview (CourseInsights), then the detailed report for a period, with the downloads
+ * (CourseReportPanel).
  */
 export default function ReportsPage() {
   const [courses, setCourses] = useState(null);
   const [courseId, setCourseId] = useState('');
-  const [{ from, to }, setPeriod] = useState(defaultPeriod);
-  const [report, setReport] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -41,35 +28,13 @@ export default function ReportsPage() {
     };
   }, []);
 
-  async function run(action) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (err) {
-      setError(err.message);
-    }
-    setBusy(false);
-  }
-
-  function handleShow(event) {
-    event.preventDefault();
-    run(async () => setReport(await getCourseReport(courseId, from, to)));
-  }
-
-  const canRequest = Boolean(courseId) && Boolean(from) && Boolean(to) && !busy;
-
   return (
-    <section>
-      <h2>Raportet e prezencës</h2>
-
-      {courses === null && !error && <p>Duke ngarkuar lëndët…</p>}
-      {courses?.length === 0 && <p>Nuk jepni asnjë lëndë.</p>}
-
-      {courses?.length > 0 && (
-        <form onSubmit={handleShow} style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-          <label>
-            Lënda{' '}
+    <section className="rp-page">
+      <header className="rp-header">
+        <h2>Raportet e prezencës</h2>
+        {courses?.length > 0 && (
+          <label className="rp-course">
+            Lënda
             <select value={courseId} onChange={(e) => setCourseId(e.target.value)}>
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -78,83 +43,20 @@ export default function ReportsPage() {
               ))}
             </select>
           </label>
-          <label>
-            Nga <input type="date" value={from} onChange={(e) => setPeriod({ from: e.target.value, to })} />
-          </label>
-          <label>
-            Deri <input type="date" value={to} onChange={(e) => setPeriod({ from, to: e.target.value })} />
-          </label>
-          <button type="submit" disabled={!canRequest}>
-            Shfaq raportin
-          </button>
-          <button type="button" disabled={!canRequest} onClick={() => run(() => downloadReport(courseId, from, to, 'csv'))}>
-            Shkarko CSV
-          </button>
-          <button type="button" disabled={!canRequest} onClick={() => run(() => downloadReport(courseId, from, to, 'pdf'))}>
-            Shkarko PDF
-          </button>
-          <button type="button" disabled={!canRequest} onClick={() => run(() => downloadReport(courseId, from, to, 'xlsx'))}>
-            Shkarko Excel
-          </button>
-        </form>
-      )}
+        )}
+      </header>
 
       {error && (
-        <p role="alert" style={{ color: 'crimson' }}>
+        <p role="alert" className="alert alert-error">
           {error}
         </p>
       )}
+      {courses === null && !error && <p className="muted">Duke ngarkuar lëndët…</p>}
+      {courses?.length === 0 && <p className="muted">Nuk jepni asnjë lëndë.</p>}
 
-      {report && (
-        <>
-          <p>
-            <strong>
-              {report.courseCode} – {report.courseName}
-            </strong>
-            , {formatDate(report.periodFrom)} – {formatDate(report.periodTo)}
-            <br />
-            Përqindja e prezencës: <strong>{formatRate(report.attendanceRate)}</strong> · Studentë mbi
-            limitin: <strong>{report.studentsOverLimit}</strong>
-          </p>
-
-          {report.students.length === 0 ? (
-            <p>Nuk ka studentë të regjistruar në këtë lëndë.</p>
-          ) : (
-            <table style={{ margin: '0 auto', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  <th style={cell}>Nr.</th>
-                  <th style={cell}>Studenti</th>
-                  <th style={cell}>Prezent</th>
-                  <th style={cell}>Vonë</th>
-                  <th style={cell}>Mungesa</th>
-                  <th style={cell}>Arsyetuar</th>
-                  <th style={cell}>%</th>
-                  <th style={cell}>Mungesa gjithsej</th>
-                  <th style={cell}>Gjendja</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.students.map((s) => (
-                  <tr key={s.studentId} style={{ color: LIMIT_COLOR[s.limitStatus] }}>
-                    <td style={cell}>{s.studentNumber}</td>
-                    <td style={{ ...cell, textAlign: 'left' }}>{s.fullName}</td>
-                    <td style={cell}>{s.present}</td>
-                    <td style={cell}>{s.late}</td>
-                    <td style={cell}>{s.absent}</td>
-                    <td style={cell}>{s.excused}</td>
-                    <td style={cell}>{formatRate(s.attendanceRate)}</td>
-                    <td style={cell}>{s.unexcusedAbsences}</td>
-                    <td style={cell}>{LIMIT_TEXT[s.limitStatus]}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </>
-      )}
-
-      {courseId && <CourseInsights key={courseId} courseId={courseId} />}
+      {/* key: another course starts both parts fresh (no numbers of the previous course). */}
+      {courseId && <CourseInsights key={`insights-${courseId}`} courseId={courseId} />}
+      {courseId && <CourseReportPanel key={`report-${courseId}`} courseId={courseId} />}
     </section>
   );
 }

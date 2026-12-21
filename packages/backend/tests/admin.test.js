@@ -5,6 +5,7 @@ import { CourseAdminService } from '../src/business/admin/CourseAdminService.js'
 import { StudentCsvImporter } from '../src/business/admin/StudentCsvImporter.js';
 import { UserAdminService } from '../src/business/admin/UserAdminService.js';
 import { ForbiddenError, InvalidInputError, InvalidStateError } from '../src/common/errors/domain-errors.js';
+import { AdminCourseSchemas } from '../src/presentation/admin/AdminCoursesController.js';
 
 const audit = () => ({ entries: [], record: async function (e) { this.entries.push(e); } });
 const admin = { id: 'admin-1', ip: '10.0.0.1' };
@@ -161,6 +162,13 @@ describe('CourseAdminService', () => {
 });
 
 // ---------- rooms and semesters ----------
+
+describe('AdminCourseSchemas', () => {
+  test('any semester id is accepted, also the seeded "dev-semester" (not a UUID)', () => {
+    assert.equal(AdminCourseSchemas.update.safeParse({ semesterId: 'dev-semester' }).success, true);
+    assert.equal(AdminCourseSchemas.update.safeParse({ semesterId: null }).success, true);
+  });
+});
 
 describe('CampusAdminService', () => {
   const service = new CampusAdminService({
