@@ -42,6 +42,16 @@ PUBLIC_URL=https://attendly.tail50e101.ts.net
 
 3. Do "Reset the demo data". The public DNS record can take 10 minutes the first time.
 
+## Try scanning again
+
+Clears today's test scans and the test students' phones, and gives the session two new hours. Passwords and 2FA stay, so the site can stay public:
+
+```bash
+cat docker/reset-scans.sql | docker compose exec -T db psql -q -U attendly -d attendly
+```
+
+Then reload the pages and open the session again as the professor.
+
 ## Reset the demo data
 
 The test session is always for the day the seed runs, so do this on the morning of the demo. It clears the test students' scans and phones.
