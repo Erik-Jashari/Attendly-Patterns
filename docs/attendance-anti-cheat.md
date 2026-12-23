@@ -53,10 +53,10 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 ## What was tested
 
 - 285 backend and 10 frontend tests; CI runs both.
-- Passkeys in headless Edge with a simulated phone unlock, on a temporary database: first time, second check, unlock refused, device reset. **Not yet on a real phone.**
+- Passkeys in headless Edge with a simulated phone unlock, on a temporary database: first time, second check, unlock refused, device reset. On the hosted site with a real iPhone and Android: creating the passkey and using it again, two codes in a row, and the second check.
 - The real app and pages in headless Edge: scan, review and rejection on PostgreSQL 18; the GPS cap (faked location) and late registration on a temporary database.
 - By hand: a second student in the same browser was refused as `DEVICE_SHARED`.
-- **Not confirmed yet:** the camera on a real iPhone and Android, and a full class scanning at once.
+- **Not confirmed yet:** an accepted scan with location inside a real room, and a full class scanning at once.
 
 ## What it does not stop
 

@@ -4,7 +4,7 @@ import { ScanCodeCollector } from '../sessions/ScanCodeCollector.js';
 import { confirmPasskey, getScanChallenge, registerPasskey, sendScan, startPasskey } from './attendance-api.js';
 import { confirmStudent } from './passkey.js';
 import { createQrReader } from './qr-reader.js';
-import { signScan, watchLocation } from './scan-origin.js';
+import { locationSteps, signScan, watchLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
@@ -15,6 +15,7 @@ export default function ScanPage() {
   const [step, setStep] = useState('idle'); // idle → locating → (confirming) → camera
   const [passkey, setPasskey] = useState(null); // what to confirm, when an open class asks for it
   const [busy, setBusy] = useState(false); // the phone's prompt is open
+  const [locationBlocked, setLocationBlocked] = useState(false); // stays visible after a refused scan
   const [message, setMessage] = useState(null);
 
   const scanning = step === 'camera';
@@ -26,11 +27,13 @@ export default function ScanPage() {
   async function open() {
     const watch = watchLocation();
     locationRef.current = watch;
+    setLocationBlocked(false);
     setStep('locating');
     setMessage({ text: 'Duke marrë vendndodhjen…' });
     try {
       const [needed] = await Promise.all([startPasskey(), watch.ready]);
       if (locationRef.current !== watch) return; // stopped in the meantime
+      setLocationBlocked(watch.blocked());
       if (needed.action === 'NONE') return openCamera(watch);
       setPasskey(needed);
       setMessage(null);
@@ -43,7 +46,9 @@ export default function ScanPage() {
   }
 
   function openCamera(watch) {
-    setMessage(watch.latest() ? null : { text: 'Vendndodhja nuk u gjet. Nëse lënda e kërkon, skanimi do të refuzohet.' });
+    // When it is blocked, the steps on the page already say so.
+    const missing = !watch.latest() && !watch.blocked();
+    setMessage(missing ? { text: 'Vendndodhja nuk u gjet. Nëse lënda e kërkon, skanimi do të refuzohet.' } : null);
     setStep('camera');
   }
 
@@ -95,6 +100,7 @@ export default function ScanPage() {
       const record = await sendScan(token, { ...signed, challenge, verification, location });
       const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
       const text = record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] + review;
+      setLocationBlocked(false); // this class did not need it
       setMessage({ ok: true, text });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
@@ -161,6 +167,16 @@ export default function ScanPage() {
       <button type="button" onClick={toggle}>
         {step === 'idle' ? 'Hap kamerën' : 'Ndalo'}
       </button>
+      {locationBlocked && (
+        <div role="alert" style={{ marginTop: '1rem', padding: '0.75rem 1rem', border: '1px solid crimson', borderRadius: 8 }}>
+          <strong>Vendndodhja është e bllokuar.</strong> Nëse lënda e kërkon, skanimi do të refuzohet. Për ta lejuar:
+          <ol style={{ margin: '0.5rem 0 0', paddingLeft: '1.25rem' }}>
+            {locationSteps().map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ol>
+        </div>
+      )}
       {step === 'confirming' && (
         <div style={{ marginTop: '1rem' }}>
           <p>

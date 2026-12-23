@@ -132,6 +132,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
 - If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
 - Class: `GeofenceRule` (haversine distance).
+- When the phone or browser **blocks the location**, the scan page says so before the scan and shows the steps to allow it on an iPhone or Android.
 
 ### One phone per student, one student per phone
 - The browser keeps a **signing key that cannot be exported** (ECDSA P-256, in IndexedDB) and signs every scan with it. The server checks the signature and stores only the key's fingerprint. The key replaces the plain device id, which could be copied to another phone.

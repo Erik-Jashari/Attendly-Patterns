@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { watchLocation } from '../src/modules/attendance/scan-origin.js';
+import { locationSteps, watchLocation } from '../src/modules/attendance/scan-origin.js';
 
 /** A phone's geolocation, driven by the test. */
 class FakeGeolocation {
@@ -59,4 +59,23 @@ test('location: a browser without geolocation is ready at once', async () => {
   await watch.ready;
   assert.equal(watch.latest(), null);
   watch.stop();
+});
+
+test('blocked only when the location is not allowed, until a position arrives after all', async () => {
+  let onPosition, onError;
+  const geolocation = { watchPosition: (ok, error) => { [onPosition, onError] = [ok, error]; return 1; }, clearWatch: () => {} };
+  const watch = watchLocation({ geolocation });
+  onError({ code: 2 }); // no signal yet
+  assert.equal(watch.blocked(), false);
+  onError({ code: 1 });
+  await watch.ready;
+  assert.equal(watch.blocked(), true);
+  onPosition({ coords: { latitude: 1, longitude: 2, accuracy: 3 } });
+  assert.equal(watch.blocked(), false);
+});
+
+test('the steps to allow the location fit the phone', () => {
+  assert.match(locationSteps('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)').join(), /Safari Websites/);
+  assert.match(locationSteps('Mozilla/5.0 (Linux; Android 10; K)').join(), /ikonën majtas adresës/);
+  assert.equal(locationSteps('Mozilla/5.0 (Windows NT 10.0)').length, 2);
 });
