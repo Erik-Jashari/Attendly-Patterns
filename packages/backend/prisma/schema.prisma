@@ -62,6 +62,7 @@ model User {
   attendanceRecords AttendanceRecord[] @relation("StudentRecords")
   markedRecords     AttendanceRecord[] @relation("MarkedRecords") // records a professor set by hand
   device            Device?
+  passkey           Passkey?
   scanAttempts      ScanAttempt[]
   secondChecks      SecondCheckConfirmation[]
 
@@ -379,6 +380,19 @@ model Device {
   deviceHash   String    @unique
   registeredAt DateTime  @default(now())
   lastSeenAt   DateTime?
+
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+/// attendance: the student's passkey, for classes that ask for face, fingerprint or PIN.
+model Passkey {
+  id           String    @id // credential id, base64url
+  studentId    String    @unique
+  publicKey    Bytes
+  counter      BigInt    @default(0)
+  transports   String[]  @default([])
+  registeredAt DateTime  @default(now())
+  lastUsedAt   DateTime?
 
   student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
 }

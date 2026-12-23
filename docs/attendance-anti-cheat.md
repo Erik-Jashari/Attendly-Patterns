@@ -13,6 +13,8 @@ A scan is now signed by the phone, works only once, and gets a risk score. The r
 
 ## How a scan works
 
+If an open class asks for face, fingerprint or PIN, the student first confirms with a passkey (see below).
+
 1. The page gets the location, then opens the camera and keeps the location up to date. When it has read the QR code it asks the server for a one-time challenge (`POST /api/attendance/challenge`, valid for 30 s, for that student only).
 2. The browser signs the challenge, the QR token and the location with its own key.
 3. The server runs the rules in this order. The first broken rule refuses the scan; the others add risk points.
@@ -26,7 +28,8 @@ A scan is now signed by the phone, works only once, and gets a risk score. The r
 | 5 | `ChallengeRule` (new) | Challenge unknown, used or expired | |
 | 6 | `EarlierAttemptsRule` (new) | Never | 20 after an attempt outside the room, 40 after one on another or someone else's phone (same session) |
 | 7 | `GeofenceRule` | No location, GPS error over 100 m, or too far away | 40 when it fits only with more than 25 m of GPS error |
-| 8 | `DeviceBindingRule` | The phone belongs to another student, or the student has another phone | 10 for a new phone, 40 after the first 14 days |
+| 8 | `UserVerificationRule` (new) | The session asks for face, fingerprint or PIN, and there is no fresh confirmation | |
+| 9 | `DeviceBindingRule` | The phone belongs to another student, or the student has another phone | 10 for a new phone, 40 after the first 14 days |
 
 From **40 points** the scan needs review. The points are in `RiskSignal.js`, the threshold in `RiskScore.js`. They are starting values, to be tuned on cheat day.
 
@@ -34,6 +37,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 - **Signing key** (`scan-key.js`, `ScanKey.js`): an ECDSA P-256 key pair in the browser's IndexedDB. The private key cannot be exported. The SHA-256 of the public key identifies the phone (`Device.deviceHash`). It replaces the plain id in localStorage, which could be copied.
 - **One-time challenge** (`ScanChallengeStore.js`): a captured request cannot be sent again.
+- **Passkey** (`PasskeyService.js`, `passkey.js`): for sessions with "Fytyra, gjurma ose PIN" on (Strict). The phone's unlock signs a server challenge and gives the page a one-time value for the next scan, valid for 2 minutes. Only the registered phone can add a passkey; "Rivendos pajisjen" removes it.
 - **Camera only:** the box for typing the code is gone, because a code is easy to forward as text. If a camera does not work, the professor marks the student by hand.
 - **GPS cap:** the phone reports its own error, so only 25 m of it counts. 140 m from a 50 m room with a claimed error of 100 m now needs review; before, it was present.
 - **Late registration:** the 14 days start at the semester start or the student's enrollment, whichever is later. A reset phone follows the same rule.
@@ -44,11 +48,12 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 - **Reports (Amir):** nothing to change. The status stays PRESENT or LATE while a review is pending, so it counts as present until rejected. The roster endpoint now returns `reviewStatus`, `riskScore` and `riskReasons` for each record, for the live screen.
 - **Justifications (Ermir):** the review queue is built. A rejected scan is a normal absence, so it can be justified.
 - **Students** see that a scan waits for review, but not the points or reasons.
-- **Database:** migration `20261223120000_attendance_risk_review` adds three fields to `AttendanceRecord`.
+- **Database:** migration `20261223120000_attendance_risk_review` adds three fields to `AttendanceRecord`; `20261223200000_attendance_passkeys` adds `Passkey`.
 
 ## What was tested
 
-- 248 backend and 8 frontend tests; CI runs both.
+- 285 backend and 10 frontend tests; CI runs both.
+- Passkeys in headless Edge with a simulated phone unlock, on a temporary database: first time, second check, unlock refused, device reset. **Not yet on a real phone.**
 - The real app and pages in headless Edge: scan, review and rejection on PostgreSQL 18; the GPS cap (faked location) and late registration on a temporary database.
 - By hand: a second student in the same browser was refused as `DEVICE_SHARED`.
 - **Not confirmed yet:** the camera on a real iPhone and Android, and a full class scanning at once.
@@ -60,6 +65,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 - **A fake GPS app**, and **a friend holding your unlocked phone**. The second needs a headcount or spot check.
 - **A review left open:** the new phone stays registered until the professor decides. Settle reviews before the next session.
 - Clearing browser data deletes the key (Safari may do it after about a week without a visit). The student then needs a device reset.
+- **A passkey does not prove presence:** someone at home can unlock their own phone. Location, the fast codes and the second check cover that. Anyone who knows the phone's PIN can also pass.
 - Challenges are in the server's memory, so this assumes one backend instance.
 
 ## Showing it in the demo
@@ -68,4 +74,4 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 2. **Late phone:** scan as `dev-student-3` in another browser. Goes to review; reject it.
 3. **GPS:** first turn on "require location" for DEV101 in the admin area (reseeding turns it off again).
 
-Passkeys for strict classes are the next step and are not started.
+4. **Passkey:** choose **Strikt** for DEV101 in "Rregullat e skanimit" before opening the session. For a demo away from UBT, turn its location off.

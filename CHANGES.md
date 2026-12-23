@@ -142,6 +142,13 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - A phone **already registered to another student** is refused: this is the "friend scans for you" case.
 - Classes: `SignatureRule`, `ScanKey`, `ChallengeRule`, `ScanChallengeStore`, `DeviceBindingRule`. The last one runs last, so only a scan that passed every other check registers a phone.
 
+### Face, fingerprint or PIN before the scan (passkeys)
+- Sessions with **"Fytyra, gjurma ose PIN"** on (Strict, or chosen in the "Advanced" list, Phase 8) ask the student to unlock the phone before the camera opens. It comes first because a QR code lives only seconds. The student then has 2 minutes for one scan; the second check asks again.
+- The first time creates a **passkey** (WebAuthn) on the phone. The face or fingerprint never leaves it: the server stores a public key.
+- Only the student's registered phone can add the passkey, so a friend who just knows the password cannot. **"Rivendos pajisjen"** removes the passkey too.
+- A scan without the confirmation is refused (`VERIFICATION_REQUIRED`). If a phone cannot do it, the professor marks the student by hand.
+- Classes: `PasskeyService`, `UserVerificationRule`, `PasskeyController`; frontend `passkey.js`.
+
 ### Every attempt is logged, suspicious ones are flagged
 - Every scan, accepted or refused, is written to the scan log with the reason, the location, the device and the IP.
 - Attempts that look like cheating are **flagged**: another student's phone, the student's account on another phone, or a scan from outside the room.
@@ -330,11 +337,12 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | "Late" after | course setting | course setting | 10 min |
 | Location checked | no | yes | yes |
 | Surprise second check | no | no | yes |
+| Face, fingerprint or PIN | no | no | yes |
 | List of unusual scans | hidden | shown | shown |
 | Floating QR window | yes | yes | yes |
 
 - Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
-- Checks that are not built yet (campus network, Bluetooth, face/PIN, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- Checks that are not built yet (campus network, Bluetooth, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
 - If the administrator requires location for a course, the professor cannot turn it off.
 - The rules are **copied onto the session when it opens**. A change applies from the next session.
 
@@ -409,6 +417,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | `20261220100000_totp_replay_guard` | `User.totpLastStep` (the last accepted 2FA code, so it cannot be used twice) |
 | `20261223100000_sessions_security_levels` | `CourseSecurity` (level and changed settings per course), `SecondCheckConfirmation`; `ClassSession` gets `security` (the rules copied at opening) and `secondCheckAt` |
 | `20261223120000_attendance_risk_review` | `AttendanceRecord` gets `reviewStatus` (PENDING / CONFIRMED / REJECTED, empty when no review is needed), `riskScore` and `riskReasons` |
+| `20261223200000_attendance_passkeys` | `Passkey` (one per student: credential id, public key, counter) |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -441,6 +450,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Phase 8: run `npx prisma migrate deploy` in `packages/backend`, then `npm run db:generate` from the root. No new `.env` settings or packages.
    - Phase 8: a course with no saved rules now runs on **Standard**: two 5-second codes, and location is checked when the room has a GPS position. Set the room positions correctly, or turn location off for the course. The seeded DEV101 has it off.
    - Phase 8: new endpoints `GET /api/sessions/security`, `PUT /api/sessions/security/:courseId`, `GET` and `POST /api/sessions/:id/second-check`; the current QR answer now includes `seconds`; a scan may send two codes joined with `~`.
+   - Passkeys: run `npm install`, `npm run db:migrate` and `npm run db:generate`. New packages: `@simplewebauthn/server` and `@simplewebauthn/browser`. New endpoints `POST /api/attendance/passkey/start`, `/register` and `/confirm`; a scan may send `verification`. `PUBLIC_URL` must be the address students open.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 
 ## Known limitations
@@ -455,6 +465,9 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
+- A passkey proves **who unlocked the phone, not where they are**, and anyone who knows the phone's PIN can pass. Passkeys can also sync between a person's own devices.
+- Passkeys belong to the site's address: changing it makes them all useless. They need HTTPS with a real name or localhost, so they do not work over `npm run dev:phone` (an IP address).
+- A student who deletes the passkey from the phone needs "Rivendos pajisjen".
 - A student who changes phone must ask the admin to reset the device before scanning again.
 - Justification documents are stored in the database (max 5 MB each), which is simple and keeps access behind the API. Many large files would call for file storage instead.
 - A student can send only one justification per absence; after a rejection they cannot send a second one.

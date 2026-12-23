@@ -81,7 +81,11 @@ export class AttendanceService extends IAttendanceService {
    * Whatever the outcome, the attempt is written to the scan log (with location, device and IP), so
    * the professor can see cheating.
    */
-  async scan(tokenValue, studentId, { location = null, publicKey = null, signature = null, challenge = null, ip = null } = {}) {
+  async scan(
+    tokenValue,
+    studentId,
+    { location = null, publicKey = null, signature = null, challenge = null, verification = null, ip = null } = {},
+  ) {
     const deviceHash = ScanKey.parse(publicKey)?.fingerprint ?? null;
     const attempt = { studentId, sessionId: null, location, deviceHash, ip };
     try {
@@ -107,6 +111,7 @@ export class AttendanceService extends IAttendanceService {
           publicKey,
           signature,
           challenge,
+          verification,
           payload,
           ip,
           secondCheck,

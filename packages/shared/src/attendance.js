@@ -70,6 +70,16 @@ export function scanPayload({ challenge = null, token, location }) {
   return JSON.stringify(['attendly-scan-v1', challenge, token, position]);
 }
 
+/**
+ * The text a phone signs when it registers a passkey, so the passkey belongs to the phone that scans.
+ * Browser and server both build it here.
+ * @param {{id: string, response: {clientDataJSON: string}}} credential the browser's answer (it contains the server's challenge)
+ * @returns {string}
+ */
+export function passkeyPayload({ id, response }) {
+  return JSON.stringify(['attendly-passkey-v1', id, response.clientDataJSON]);
+}
+
 /** Days a student has to register a phone (from the semester start or their enrollment); later ones go to review. */
 export const DEVICE_REGISTRATION_DAYS = 14;
 
@@ -84,6 +94,7 @@ export const ScanRejectReason = Object.freeze({
   DEVICE_REQUIRED: 'DEVICE_REQUIRED',
   SIGNATURE_INVALID: 'SIGNATURE_INVALID',
   CHALLENGE_INVALID: 'CHALLENGE_INVALID',
+  VERIFICATION_REQUIRED: 'VERIFICATION_REQUIRED',
   DEVICE_MISMATCH: 'DEVICE_MISMATCH',
   DEVICE_SHARED: 'DEVICE_SHARED',
   SCAN_CLOSED: 'SCAN_CLOSED',
@@ -102,6 +113,8 @@ export const ScanRejectMessages = Object.freeze({
   DEVICE_REQUIRED: 'Pajisja nuk u identifikua. Rifreskoni faqen dhe provoni përsëri.',
   SIGNATURE_INVALID: 'Skanimi nuk u verifikua. Rifreskoni faqen dhe provoni përsëri.',
   CHALLENGE_INVALID: 'Skanimi zgjati shumë ose është dërguar tashmë. Skanoni përsëri.',
+  VERIFICATION_REQUIRED:
+    'Kjo seancë kërkon konfirmim me fytyrë, gjurmë ose PIN. Hapni kamerën përsëri dhe konfirmoni para skanimit.',
   DEVICE_MISMATCH:
     'Llogaria juaj është e lidhur me një pajisje tjetër. Kërkojini administratorit ta rivendosë pajisjen.',
   DEVICE_SHARED: 'Kjo pajisje është e regjistruar për një student tjetër.',
@@ -120,6 +133,7 @@ export const ScanRejectLabels = Object.freeze({
   DEVICE_REQUIRED: 'Pa pajisje',
   SIGNATURE_INVALID: 'Nënshkrim i pavlefshëm',
   CHALLENGE_INVALID: 'Skanim i skaduar ose i përsëritur',
+  VERIFICATION_REQUIRED: 'Pa konfirmim me fytyrë, gjurmë ose PIN',
   DEVICE_MISMATCH: 'Pajisje tjetër',
   DEVICE_SHARED: 'Pajisje e një studenti tjetër',
   SCAN_CLOSED: 'Skanimi i mbyllur',

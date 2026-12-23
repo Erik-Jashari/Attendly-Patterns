@@ -13,6 +13,8 @@ export const AttendanceSchemas = Object.freeze({
     signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/, 'Nënshkrimi nuk vlen.').optional(),
     // From POST /challenge (checked by ChallengeRule).
     challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Kërkesa e skanimit nuk vlen.').optional(),
+    // From POST /passkey/register or /confirm (checked by UserVerificationRule).
+    verification: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Konfirmimi nuk vlen.').nullish(),
     location: z
       .object({
         latitude: z.number().min(-90).max(90),
@@ -56,12 +58,12 @@ export class AttendanceController {
     res.status(201).json(this.#service.issueChallenge(this.#authGuard.currentUser(req).id));
   };
 
-  /** POST /scan { token, challenge?, publicKey?, signature?, location? } → 201 record */
+  /** POST /scan { token, challenge?, publicKey?, signature?, verification?, location? } → 201 record */
   scan = async (req, res) => {
-    const { token, challenge, publicKey, signature, location } = req.body;
+    const { token, challenge, publicKey, signature, verification, location } = req.body;
     // The student id always comes from the logged-in user, never from the request body.
     const studentId = this.#authGuard.currentUser(req).id;
-    const origin = { challenge, publicKey, signature, location, ip: req.ip ?? null };
+    const origin = { challenge, publicKey, signature, verification, location, ip: req.ip ?? null };
     const record = await this.#service.scan(token, studentId, origin);
     res.status(201).json(forStudent(record));
   };

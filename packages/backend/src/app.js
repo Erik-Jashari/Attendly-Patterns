@@ -18,9 +18,11 @@ import { DuplicateScanRule } from './business/attendance/DuplicateScanRule.js';
 import { EarlierAttemptsRule } from './business/attendance/EarlierAttemptsRule.js';
 import { EnrollmentRule } from './business/attendance/EnrollmentRule.js';
 import { GeofenceRule } from './business/attendance/GeofenceRule.js';
+import { PasskeyService } from './business/attendance/PasskeyService.js';
 import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
 import { SignatureRule } from './business/attendance/SignatureRule.js';
+import { UserVerificationRule } from './business/attendance/UserVerificationRule.js';
 import { AbsenceLimitWarner } from './business/reports/AbsenceLimitWarner.js';
 import { CsvReportExporter } from './business/reports/CsvReportExporter.js';
 import { PdfReportExporter } from './business/reports/PdfReportExporter.js';
@@ -63,6 +65,7 @@ import { ReportsRepository } from './data/reports/ReportsRepository.js';
 import { SessionsRepository } from './data/sessions/SessionsRepository.js';
 import { AttendanceController } from './presentation/attendance/AttendanceController.js';
 import { AttendanceRoutes } from './presentation/attendance/AttendanceRoutes.js';
+import { PasskeyController } from './presentation/attendance/PasskeyController.js';
 import { AuthController } from './presentation/auth/AuthController.js';
 import { AuthRoutes } from './presentation/auth/AuthRoutes.js';
 import { ReportsController } from './presentation/reports/ReportsController.js';
@@ -131,6 +134,8 @@ export function createApp() {
 
   const attendanceRepository = new AttendanceRepository();
   const scanChallenges = new ScanChallengeStore(); // issued by the service, used up by ChallengeRule
+  const verifications = new ScanChallengeStore(120_000); // issued after a passkey check, used up by UserVerificationRule
+  const passkeyService = new PasskeyService({ repository: attendanceRepository, verifications, publicUrl: env.publicUrl });
   const attendanceService = new AttendanceService({
     repository: attendanceRepository,
     sessions: sessionsService,
@@ -145,6 +150,7 @@ export function createApp() {
       new ChallengeRule(scanChallenges),
       new EarlierAttemptsRule(attendanceRepository),
       new GeofenceRule(attendanceRepository),
+      new UserVerificationRule(verifications),
       new DeviceBindingRule(attendanceRepository),
     ]),
     audit,
@@ -212,7 +218,11 @@ export function createApp() {
   app.use('/api/sessions', SessionsRoutes.create(new SessionsController(sessionsService, events)));
   app.use(
     '/api/attendance',
-    AttendanceRoutes.create(new AttendanceController(attendanceService, AuthGuard), AuthGuard),
+    AttendanceRoutes.create(
+      new AttendanceController(attendanceService, AuthGuard),
+      AuthGuard,
+      new PasskeyController(passkeyService, AuthGuard),
+    ),
   );
   app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService)));
   app.use('/api/justifications', JustificationsRoutes.create(new JustificationsController(justificationsService)));

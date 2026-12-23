@@ -1,4 +1,4 @@
--- Try scanning again: clears today's DEV101 test session and the test students' phones, and gives
+-- Try scanning again: clears today's DEV101 test session and the test students' phones and passkeys, and gives
 -- the session two new hours from now. Passwords, 2FA, other sessions and the audit log stay.
 -- Run (works while the site is public):
 --   cat docker/reset-scans.sql | docker compose exec -T db psql -q -U attendly -d attendly
@@ -10,6 +10,7 @@ DELETE FROM "ScanAttempt" WHERE "sessionId" = 'dev-session';
 DELETE FROM "SecondCheckConfirmation" WHERE "sessionId" = 'dev-session';
 DELETE FROM "QrToken" WHERE "sessionId" = 'dev-session';
 DELETE FROM "Device" WHERE "studentId" IN ('dev-student', 'dev-student-2', 'dev-student-3');
+DELETE FROM "Passkey" WHERE "studentId" IN ('dev-student', 'dev-student-2', 'dev-student-3');
 UPDATE "ClassSession"
 SET status = 'SCHEDULED', "openedAt" = NULL, "closedAt" = NULL, "cancelReason" = NULL,
     -- copied again from the course when the session opens

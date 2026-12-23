@@ -473,7 +473,8 @@ paths:
       description: |
         Checked in order (Strategy): active student, enrolled, not already scanned, signed by the
         phone's key, with an unused challenge, inside the room's geofence (if the room has a position
-        and the course or the session's security level asks for location), the student's own device.
+        and the course or the session's security level asks for location), confirmed with the passkey
+        (if the session asks for it), the student's own device.
         At most 25 m of the phone's GPS error counts as inside the room; a scan that needs more goes to review.
         So does a phone registered more than 14 days after the semester start or the enrollment.
         A scan that breaks no rule but looks unusual is accepted with `reviewStatus: PENDING`.
@@ -495,6 +496,7 @@ paths:
                 challenge: { type: string, description: 'From POST /api/attendance/challenge', pattern: '^[A-Za-z0-9_-]{43}$' }
                 publicKey: { type: string, description: 'SPKI, base64url', pattern: '^[A-Za-z0-9_-]{16,200}$' }
                 signature: { type: string, description: '64 bytes (r, s), base64url', pattern: '^[A-Za-z0-9_-]{86}$' }
+                verification: { type: [string, 'null'], description: 'From passkey/register or passkey/confirm, for sessions that ask for face, fingerprint or PIN' }
                 location:
                   type: [object, 'null']
                   properties: { latitude: { type: number }, longitude: { type: number }, accuracy: { type: number } }
@@ -503,6 +505,62 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/passkey/start:
+    post:
+      tags: [attendance]
+      summary: What the student must confirm before scanning
+      description: |
+        `NONE` when no open session of the student asks for face, fingerprint or PIN. Otherwise
+        `REGISTER` (first time) or `CONFIRM`, with the WebAuthn options for the browser (valid for 2 minutes, once).
+      responses:
+        '200':
+          description: The next step
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { action: { type: string, enum: [NONE, REGISTER, CONFIRM] }, options: { type: object } }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/passkey/register:
+    post:
+      tags: [attendance]
+      summary: Stores the student's passkey
+      description: |
+        Refused when the student has another registered phone or already a passkey. The phone's scan key signs
+        `["attendly-passkey-v1",id,clientDataJSON]`. Counts as a confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [response]
+              properties:
+                response: { type: object, description: The browser's RegistrationResponseJSON }
+                publicKey: { type: string, description: 'SPKI, base64url' }
+                signature: { type: string, description: '64 bytes (r, s), base64url' }
+      responses:
+        '201': { description: 'A one-time `verification` for the next scan, valid for 2 minutes' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/passkey/confirm:
+    post:
+      tags: [attendance]
+      summary: Confirms the student with their passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [response]
+              properties:
+                response: { type: object, description: The browser's AuthenticationResponseJSON }
+      responses:
+        '201': { description: 'A one-time `verification` for the next scan, valid for 2 minutes' }
+        '400': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
   /api/attendance/me:
     get:

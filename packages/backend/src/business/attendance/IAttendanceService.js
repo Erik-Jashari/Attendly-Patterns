@@ -15,8 +15,9 @@ export class IAttendanceService {
    * @param {string} tokenValue
    * @param {string} studentId
    * @param {{location?: import('./ScanContext.js').ScanLocation | null, publicKey?: string | null,
-   *   signature?: string | null, challenge?: string | null, ip?: string | null}} [origin]
-   *   the signature covers scanPayload({ challenge, token, location })
+   *   signature?: string | null, challenge?: string | null, verification?: string | null, ip?: string | null}} [origin]
+   *   the signature covers scanPayload({ challenge, token, location });
+   *   `verification` comes from PasskeyService, for sessions that ask for face, fingerprint or PIN
    */
   scan(tokenValue, studentId, origin) {
     throw new Error('Not implemented');

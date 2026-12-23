@@ -19,8 +19,10 @@ import { RiskSignal } from '../src/business/attendance/RiskSignal.js';
 import { ScanChallengeStore } from '../src/business/attendance/ScanChallengeStore.js';
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
 import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
+import { UserVerificationRule } from '../src/business/attendance/UserVerificationRule.js';
 import { AttendanceController } from '../src/presentation/attendance/AttendanceController.js';
 import { AttendanceRoutes } from '../src/presentation/attendance/AttendanceRoutes.js';
+import { PasskeyController } from '../src/presentation/attendance/PasskeyController.js';
 
 const START = new Date('2026-12-10T09:00:00Z');
 const minutesAfterStart = (m, ms = 0) => new Date(START.getTime() + m * 60_000 + ms);
@@ -139,6 +141,7 @@ function setup({
   };
   const clock = { now: at };
   const challenges = new ScanChallengeStore(30_000, () => clock.now);
+  const verifications = new ScanChallengeStore(120_000, () => clock.now);
   const validator = new ScanValidator([
     new ActiveStudentRule(repository),
     new EnrollmentRule(repository),
@@ -147,10 +150,11 @@ function setup({
     new ChallengeRule(challenges),
     new EarlierAttemptsRule(repository),
     new GeofenceRule(repository),
+    new UserVerificationRule(verifications),
     new DeviceBindingRule(repository),
   ]);
   const service = new AttendanceService({ repository, sessions, validator, challenges, audit, events, now: () => clock.now });
-  return { service, repository, audit, clock, confirmed };
+  return { service, repository, audit, clock, confirmed, verifications };
 }
 
 /** One signing key per phone name, created on first use. */
@@ -392,7 +396,7 @@ test('challenge over HTTP: ask, sign, scan; the same request again is refused', 
   };
   const app = express();
   app.use(express.json());
-  app.use('/api/attendance', AttendanceRoutes.create(new AttendanceController(service, guard), guard));
+  app.use('/api/attendance', AttendanceRoutes.create(new AttendanceController(service, guard), guard, new PasskeyController(null, guard)));
   app.use(errorHandler);
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -932,4 +936,44 @@ test('geofence: a security level with location checks it even if the course does
   const { service, repository } = setup({ security: { location: true } });
   repository.requireLocation = false;
   await rejects(scanFrom(service, 's1', { location: null }), 'LOCATION_REQUIRED');
+});
+
+// ---------- face, fingerprint or PIN (passkey) ----------
+
+const STRICT = { userVerification: true };
+
+test('user verification: a session that asks for it refuses a scan without one, and registers nothing', async () => {
+  const { service, repository, verifications } = setup({ security: STRICT });
+  await rejects(scanFrom(service, 's1'), 'VERIFICATION_REQUIRED');
+  await rejects(scanFrom(service, 's1', { sent: { verification: 'x'.repeat(43) } }), 'VERIFICATION_REQUIRED');
+  const other = verifications.issue('s2').challenge;
+  await rejects(scanFrom(service, 's1', { sent: { verification: other } }), 'VERIFICATION_REQUIRED');
+  assert.equal(repository.devices.length + repository.records.length, 0);
+  assert.ok(repository.attempts.every((a) => !a.flagged));
+});
+
+test('user verification: a fresh one is accepted once and expires after 2 minutes', async () => {
+  const { service, repository, verifications, clock } = setup({ security: STRICT });
+  const old = verifications.issue('s1').challenge;
+  clock.now = new Date(clock.now.getTime() + 120_000);
+  await rejects(scanFrom(service, 's1', { sent: { verification: old } }), 'VERIFICATION_REQUIRED');
+  const verification = verifications.issue('s1').challenge;
+  await scanFrom(service, 's1', { sent: { verification } });
+  assert.equal(repository.records.length, 1);
+  assert.equal(verifications.consume(verification, 's1'), false);
+});
+
+test('user verification: a scan refused for its location does not use it up', async () => {
+  const { service, verifications } = setup({ security: STRICT });
+  const verification = verifications.issue('s1').challenge;
+  await rejects(scanFrom(service, 's1', { location: metersNorth(400), sent: { verification } }), 'OUT_OF_RANGE');
+  await scanFrom(service, 's1', { sent: { verification } });
+});
+
+test('user verification: the second check asks for a new one; other sessions ignore it', async () => {
+  const { service, repository, verifications } = setup({ security: STRICT, secondCheck: true });
+  await scanFrom(service, 's1', { sent: { verification: verifications.issue('s1').challenge } });
+  repository.records[0].status = 'PRESENT';
+  await rejects(scanFrom(service, 's1'), 'VERIFICATION_REQUIRED');
+  await scanFrom(setup({ security: { userVerification: false } }).service, 's1');
 });

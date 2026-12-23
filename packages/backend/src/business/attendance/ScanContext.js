@@ -18,6 +18,7 @@ export class ScanContext {
    * @param {string | null} [data.publicKey] the phone's key, as sent
    * @param {string | null} [data.signature] as sent
    * @param {string | null} [data.challenge] the server's one-time value, as sent back (see ChallengeRule)
+   * @param {string | null} [data.verification] one-time proof of the passkey check (see UserVerificationRule)
    * @param {string} [data.payload] the text the signature must cover
    * @param {string | null} [data.ip]
    * @param {boolean} [data.secondCheck] the session's second check is running
@@ -31,6 +32,7 @@ export class ScanContext {
     publicKey = null,
     signature = null,
     challenge = null,
+    verification = null,
     payload = '',
     ip = null,
     secondCheck = false,
@@ -43,6 +45,7 @@ export class ScanContext {
     this.publicKey = publicKey;
     this.signature = signature;
     this.challenge = challenge;
+    this.verification = verification;
     this.payload = payload;
     this.ip = ip;
     this.secondCheck = secondCheck;

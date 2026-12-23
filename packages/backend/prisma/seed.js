@@ -100,6 +100,7 @@ await db.qrToken.deleteMany({ where: { sessionId } });
 await db.secondCheckConfirmation.deleteMany({ where: { sessionId } });
 // The test students' phones: the next scan registers them again (anti-fraud device binding).
 await db.device.deleteMany({ where: { studentId: { in: ['dev-student', 'dev-student-2', 'dev-student-3'] } } });
+await db.passkey.deleteMany({ where: { studentId: { in: ['dev-student', 'dev-student-2', 'dev-student-3'] } } });
 
 // A session today (local date, as the professor page asks for it), starting now, for 2 hours.
 const now = new Date();

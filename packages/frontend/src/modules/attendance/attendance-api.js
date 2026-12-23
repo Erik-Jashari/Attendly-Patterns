@@ -65,11 +65,30 @@ export async function getScanChallenge() {
 }
 
 /**
+ * What the student must confirm before scanning.
+ * @returns {Promise<{action: 'NONE' | 'REGISTER' | 'CONFIRM', options?: object}>}
+ */
+export function startPasskey() {
+  return request('/api/attendance/passkey/start', { method: 'POST' }, 'Konfirmimi dështoi.');
+}
+
+/** The first confirmation, with a new passkey. @returns {Promise<string>} the value the next scan must carry */
+export async function registerPasskey(body) {
+  return (await request('/api/attendance/passkey/register', json('POST', body), 'Konfirmimi dështoi.')).verification;
+}
+
+/** A confirmation with the existing passkey. @returns {Promise<string>} the value the next scan must carry */
+export async function confirmPasskey(body) {
+  return (await request('/api/attendance/passkey/confirm', json('POST', body), 'Konfirmimi dështoi.')).verification;
+}
+
+/**
  * @param {string} token the QR value
- * @param {{challenge: string, publicKey?: string, signature?: string, location: {latitude: number, longitude: number, accuracy: number} | null}} origin
+ * @param {{challenge: string, publicKey?: string, signature?: string, verification?: string | null,
+ *   location: {latitude: number, longitude: number, accuracy: number} | null}} origin
  * @returns {Promise<{status: 'PRESENT' | 'LATE', reviewStatus: 'PENDING' | null}>} rejects with a message in Albanian (and `reason`)
  */
-export function sendScan(token, { challenge, publicKey, signature, location }) {
-  const body = { token, challenge, location, publicKey, signature };
+export function sendScan(token, { challenge, publicKey, signature, verification, location }) {
+  const body = { token, challenge, location, publicKey, signature, verification };
   return request('/api/attendance/scan', json('POST', body), 'Skanimi dështoi.');
 }

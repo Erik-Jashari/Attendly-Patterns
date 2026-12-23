@@ -1,7 +1,8 @@
 import { ReviewStatus } from '@attendly/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ScanCodeCollector } from '../sessions/ScanCodeCollector.js';
-import { getScanChallenge, sendScan } from './attendance-api.js';
+import { confirmPasskey, getScanChallenge, registerPasskey, sendScan, startPasskey } from './attendance-api.js';
+import { confirmStudent } from './passkey.js';
 import { createQrReader } from './qr-reader.js';
 import { signScan, watchLocation } from './scan-origin.js';
 
@@ -10,26 +11,65 @@ const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vones
 export default function ScanPage() {
   const videoRef = useRef(null);
   const locationRef = useRef(null); // the running watchLocation(), null when nothing is open
-  const [step, setStep] = useState('idle'); // idle → locating → camera
+  const verificationRef = useRef(null); // proof of the face, fingerprint or PIN check, for one scan
+  const [step, setStep] = useState('idle'); // idle → locating → (confirming) → camera
+  const [passkey, setPasskey] = useState(null); // what to confirm, when an open class asks for it
+  const [busy, setBusy] = useState(false); // the phone's prompt is open
   const [message, setMessage] = useState(null);
 
   const scanning = step === 'camera';
 
-  /** The position comes first: once the camera has read the code, there is no time to wait for the GPS. */
+  /**
+   * The position (and the confirmation, if a class asks for it) comes first: once the camera has read
+   * the code, there is no time to wait for the GPS or for the phone's prompt.
+   */
   async function open() {
     const watch = watchLocation();
     locationRef.current = watch;
     setStep('locating');
     setMessage({ text: 'Duke marrë vendndodhjen…' });
-    await watch.ready;
-    if (locationRef.current !== watch) return; // stopped in the meantime
+    try {
+      const [needed] = await Promise.all([startPasskey(), watch.ready]);
+      if (locationRef.current !== watch) return; // stopped in the meantime
+      if (needed.action === 'NONE') return openCamera(watch);
+      setPasskey(needed);
+      setMessage(null);
+      setStep('confirming');
+    } catch (err) {
+      if (locationRef.current !== watch) return;
+      stop();
+      setMessage({ ok: false, text: err.message });
+    }
+  }
+
+  function openCamera(watch) {
     setMessage(watch.latest() ? null : { text: 'Vendndodhja nuk u gjet. Nëse lënda e kërkon, skanimi do të refuzohet.' });
     setStep('camera');
+  }
+
+  /** From its own button, because Safari shows the prompt only right after a tap. */
+  async function confirm() {
+    const watch = locationRef.current;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const verification = await confirmStudent(passkey, { registerPasskey, confirmPasskey });
+      if (locationRef.current !== watch) return;
+      verificationRef.current = verification;
+      openCamera(watch);
+    } catch (err) {
+      if (locationRef.current !== watch) return;
+      stop(); // the server's request works once: start again
+      setMessage({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
   }
 
   function stop() {
     locationRef.current?.stop();
     locationRef.current = null;
+    verificationRef.current = null;
     setStep('idle');
   }
 
@@ -44,6 +84,7 @@ export default function ScanPage() {
 
   async function submit(code) {
     const location = locationRef.current?.latest() ?? null;
+    const verification = verificationRef.current;
     stop();
     const token = code.trim(); // the server trims it too, and the signature must cover the same text
     // The position and this browser's signature go with the scan; the server decides what the course needs.
@@ -51,7 +92,7 @@ export default function ScanPage() {
     try {
       const challenge = await getScanChallenge();
       const signed = await signScan({ challenge, token, location });
-      const record = await sendScan(token, { ...signed, challenge, location });
+      const record = await sendScan(token, { ...signed, challenge, verification, location });
       const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
       const text = record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] + review;
       setMessage({ ok: true, text });
@@ -120,6 +161,18 @@ export default function ScanPage() {
       <button type="button" onClick={toggle}>
         {step === 'idle' ? 'Hap kamerën' : 'Ndalo'}
       </button>
+      {step === 'confirming' && (
+        <div style={{ marginTop: '1rem' }}>
+          <p>
+            <strong>Kjo seancë kërkon konfirmim.</strong> Zhbllokoni telefonin me fytyrë, gjurmë ose PIN.
+            {passkey.action === 'REGISTER' && ' Hera e parë krijon një çelës në këtë telefon.'}
+          </p>
+          <p className="muted">Fytyra ose gjurma nuk del nga telefoni juaj. Pastaj keni 2 minuta për të skanuar.</p>
+          <button type="button" onClick={confirm} disabled={busy}>
+            Konfirmo
+          </button>
+        </div>
+      )}
       {scanning && <video ref={videoRef} muted playsInline style={{ width: '100%', maxWidth: 420 }} />}
 
       {message && (

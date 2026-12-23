@@ -110,7 +110,7 @@ export class AttendanceRepository {
   findStudent(studentId) {
     return this.#db.user.findUnique({
       where: { id: studentId },
-      select: { id: true, isActive: true },
+      select: { id: true, isActive: true, email: true },
     });
   }
 
@@ -206,14 +206,17 @@ export class AttendanceRepository {
     await this.#db.device.updateMany({ where: { studentId }, data: { lastSeenAt: new Date() } });
   }
 
-  /** @returns false if the student had no device */
+  /** The passkey goes too: a new phone registers both again. @returns false if the student had neither */
   async deleteDevice(studentId) {
-    const { count } = await this.#db.device.deleteMany({ where: { studentId } });
-    return count > 0;
+    const [devices, passkeys] = await this.#db.$transaction([
+      this.#db.device.deleteMany({ where: { studentId } }),
+      this.#db.passkey.deleteMany({ where: { studentId } }),
+    ]);
+    return devices.count + passkeys.count > 0;
   }
 
   /**
-   * Forgets the phone that made the student's accepted scan in this session. A phone the student
+   * Forgets the phone that made the student's accepted scan in this session, and its passkey. A phone the student
    * registered since then (after a reset) stays.
    * @returns false if nothing was removed
    */
@@ -225,7 +228,43 @@ export class AttendanceRepository {
     });
     if (!scan?.deviceHash) return false;
     const { count } = await this.#db.device.deleteMany({ where: { studentId, deviceHash: scan.deviceHash } });
+    if (count > 0) await this.#db.passkey.deleteMany({ where: { studentId } });
     return count > 0;
+  }
+
+  // ---------- passkeys ----------
+
+  /** Whether an open session of the student's courses asks for face, fingerprint or PIN. */
+  async hasOpenSessionWithUserVerification(studentId) {
+    const count = await this.#db.classSession.count({
+      where: {
+        status: 'OPEN',
+        security: { path: ['userVerification'], equals: true },
+        course: { enrollments: { some: { studentId, status: 'ACTIVE' } } },
+      },
+    });
+    return count > 0;
+  }
+
+  /** @returns {Promise<{id: string, publicKey: Uint8Array, counter: number, transports: string[]} | null>} */
+  async findPasskey(studentId) {
+    const passkey = await this.#db.passkey.findUnique({ where: { studentId } });
+    return passkey && { ...passkey, counter: Number(passkey.counter) };
+  }
+
+  /** @returns {Promise<boolean>} false if the student already has one (race) */
+  async createPasskey({ id, studentId, publicKey, counter, transports }) {
+    try {
+      await this.#db.passkey.create({ data: { id, studentId, publicKey, counter, transports, lastUsedAt: new Date() } });
+      return true;
+    } catch (err) {
+      if (err.code === 'P2002') return false;
+      throw err;
+    }
+  }
+
+  async touchPasskey(id, counter) {
+    await this.#db.passkey.updateMany({ where: { id }, data: { counter, lastUsedAt: new Date() } });
   }
 
   /**
