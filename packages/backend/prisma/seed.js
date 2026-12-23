@@ -70,11 +70,14 @@ await db.course.upsert({
   update: { ...course, professors },
 });
 
+// The third student enrolled at the semester start and has no phone yet: their first scan is a late
+// registration and goes to review. The others keep the date of the first seed (two weeks to register).
+const enrolledAt = { 'dev-student-3': semester.startDate };
 for (const studentId of ['dev-student', 'dev-student-2', 'dev-student-3']) {
   await db.enrollment.upsert({
     where: { studentId_courseId: { studentId, courseId: course.id } },
-    create: { studentId, courseId: course.id },
-    update: { status: 'ACTIVE' },
+    create: { studentId, courseId: course.id, enrolledAt: enrolledAt[studentId] },
+    update: { status: 'ACTIVE', enrolledAt: enrolledAt[studentId] },
   });
 }
 

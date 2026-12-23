@@ -150,13 +150,15 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 
 | Signal | Points |
 |---|---|
-| First scan from a new phone | 10 |
+| First scan from a new phone, in the first two weeks | 10 |
+| First scan from a new phone, later | 40 |
 | Earlier attempt from outside the room, same session | 20 |
 | Earlier attempt from another or someone else's phone, same session | 40 |
 | Location fits only with more than 25 m of GPS error | 40 |
 
-- The professor sees these scans under **"Për shqyrtim"**, with the reasons, during the lesson and after it. **Confirm** keeps the status; **reject** needs a note and makes the student absent. Both go to the audit log.
+- The professor sees these scans under **"Për shqyrtim"**, with the reasons, during the lesson and after it. **Confirm** keeps the status; **reject** needs a note, makes the student absent and forgets the phone if this scan registered it. Both go to the audit log.
 - Until then the student counts as present (or late), so the reports do not change. The student is told that the scan will be reviewed, but not the reasons.
+- **Late registration:** the two weeks start at the semester start or the student's enrollment in the course, whichever is later. After that a new phone (also after "Rivendos pajisjen") goes to review, because a friend's second browser or private tab looks exactly like a new phone.
 - Classes: `RiskSignal`, `RiskScore`, `EarlierAttemptsRule`, `AttendanceService.reviewRecord`, `ReviewPanel`.
 
 ### The professor can correct attendance
@@ -397,6 +399,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - The heatmap reads a session's start hour in the **server's time zone**, so the server must run in the university's time zone (Europe/Belgrade).
 - A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
 - The charts have no dark theme, like the rest of the app.
+- A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
 - Scan challenges are also kept in memory: a restart forgets the open ones, and the student scans again.
 - The `EventHub` lives in the server's memory, so live events also assume **one backend instance** (several would need e.g. PostgreSQL LISTEN/NOTIFY or Redis).
 - An open event stream stays open after the 15-minute login token expires; it is checked when it opens and when it reconnects.

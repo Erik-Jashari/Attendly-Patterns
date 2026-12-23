@@ -41,6 +41,7 @@ class FakeRepository {
   students = new Map([['s1', { isActive: true }], ['s2', { isActive: true }]]);
   enrolled = ['s1', 's2'];
   requireLocation = true;
+  registrationStart = START; // two weeks to register a phone from here
 
   async findStudent(id) { return this.students.get(id); }
   async isEnrolled(id) { return this.enrolled.includes(id); }
@@ -94,6 +95,13 @@ class FakeRepository {
     return device;
   }
   async touchDevice() {}
+  async findRegistrationStart() { return this.registrationStart; }
+  async deleteDeviceOfScan(sessionId, studentId) {
+    const scan = this.attempts.findLast((a) => a.sessionId === sessionId && a.studentId === studentId && a.result === 'ACCEPTED');
+    const before = this.devices.length;
+    this.devices = this.devices.filter((d) => d.studentId !== studentId || d.deviceHash !== scan?.deviceHash);
+    return this.devices.length < before;
+  }
   async deleteDevice(studentId) {
     const before = this.devices.length;
     this.devices = this.devices.filter((d) => d.studentId !== studentId);
@@ -530,6 +538,80 @@ test('review: a manual status change settles it', async () => {
   assert.equal((await late.service.changeStatus(late.record.id, 'LATE', 'erdhi vonë', PROFESSOR)).reviewStatus, 'CONFIRMED');
   const absent = await pendingReview();
   assert.equal((await absent.service.changeStatus(absent.record.id, 'ABSENT', 'nuk ishte', PROFESSOR)).reviewStatus, 'REJECTED');
+});
+
+// ---------- late phone registration ----------
+
+const DAYS = 24 * 60 * 60 * 1000;
+
+test('late phone: 10 points until just before 14 days, needs review from 14 days', async () => {
+  const at = minutesAfterStart(1);
+  const firstScan = async (registrationStart) => {
+    const { service, repository } = setup({ at });
+    repository.registrationStart = registrationStart;
+    return riskOf(await scanFrom(service, 's1'));
+  };
+  const inTime = { reviewStatus: null, riskScore: 10, riskReasons: ['NEW_DEVICE'] };
+  assert.deepEqual(await firstScan(new Date(at.getTime() - 14 * DAYS + 1)), inTime);
+  assert.deepEqual(await firstScan(null), inTime);
+  assert.deepEqual(await firstScan(new Date(at.getTime() - 14 * DAYS)), {
+    reviewStatus: 'PENDING', riskScore: 40, riskReasons: ['LATE_DEVICE'],
+  });
+});
+
+test('late phone: a phone registered in time stays at 0 points; after a reset it is late', async () => {
+  const { service, repository, clock } = setup();
+  await scanFrom(service, 's1');
+  repository.records = [];
+  clock.now = new Date(START.getTime() + 60 * DAYS);
+  assert.equal((await scanFrom(service, 's1')).riskScore, 0);
+  repository.records = [];
+  await service.resetDevice('s1');
+  assert.equal((await scanFrom(service, 's1')).reviewStatus, 'PENDING');
+});
+
+async function lateScan() {
+  const context = setup();
+  context.repository.registrationStart = new Date(START.getTime() - 30 * DAYS);
+  const record = await scanFrom(context.service, 's1', { phoneName: 'friend-browser' });
+  assert.equal(context.repository.devices.length, 1);
+  return { ...context, record };
+}
+
+test('late phone: rejecting forgets it, so the student can register their own', async () => {
+  const { service, repository, audit, record } = await lateScan();
+  await service.reviewRecord(record.id, 'REJECTED', 'nuk ishte në sallë', PROFESSOR);
+  assert.equal(repository.devices.length, 0);
+  assert.equal(audit.entries[0].details.deviceRemoved, true);
+  repository.records = [];
+  assert.equal((await scanFrom(service, 's1')).reviewStatus, 'PENDING');
+});
+
+test('late phone: changing the pending scan to ABSENT forgets it too; confirming or LATE keeps it', async () => {
+  const absent = await lateScan();
+  await absent.service.changeStatus(absent.record.id, 'ABSENT', 'nuk ishte', PROFESSOR);
+  assert.equal(absent.repository.devices.length, 0);
+  const late = await lateScan();
+  await late.service.changeStatus(late.record.id, 'LATE', 'erdhi vonë', PROFESSOR);
+  assert.equal(late.repository.devices.length, 1);
+  const confirmed = await lateScan();
+  await confirmed.service.reviewRecord(confirmed.record.id, 'CONFIRMED', undefined, PROFESSOR);
+  assert.equal(confirmed.repository.devices.length, 1);
+  await confirmed.service.changeStatus(confirmed.record.id, 'ABSENT', 'u largua herët', PROFESSOR);
+  assert.equal(confirmed.repository.devices.length, 1, 'a confirmed phone stays');
+});
+
+test('late phone: rejecting keeps a phone that was registered later, or long before', async () => {
+  const later = await lateScan();
+  later.repository.devices = [{ studentId: 's1', deviceHash: phone('own-new-phone').fingerprint }];
+  await later.service.reviewRecord(later.record.id, 'REJECTED', 'nuk ishte', PROFESSOR);
+  assert.equal(later.repository.devices.length, 1);
+
+  const known = setup();
+  known.repository.devices.push({ studentId: 's1', deviceHash: phone('phone-of-s1-0000').fingerprint });
+  const record = await scanFrom(known.service, 's1', { location: metersNorth(140, 100) });
+  await known.service.reviewRecord(record.id, 'REJECTED', 'nuk ishte', PROFESSOR);
+  assert.equal(known.repository.devices.length, 1);
 });
 
 test('students see that a scan waits for review, but not the points or the reasons', async () => {

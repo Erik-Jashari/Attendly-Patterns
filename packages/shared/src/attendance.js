@@ -40,6 +40,7 @@ export const ReviewStatus = Object.freeze({
 /** Why an accepted scan got risk points. Shown to the professor only, never to the student. */
 export const RiskReason = Object.freeze({
   NEW_DEVICE: 'NEW_DEVICE',
+  LATE_DEVICE: 'LATE_DEVICE',
   EARLIER_OUT_OF_RANGE: 'EARLIER_OUT_OF_RANGE',
   EARLIER_DEVICE_CONFLICT: 'EARLIER_DEVICE_CONFLICT',
   LOCATION_UNCERTAIN: 'LOCATION_UNCERTAIN',
@@ -47,6 +48,7 @@ export const RiskReason = Object.freeze({
 
 export const RiskReasonLabels = Object.freeze({
   NEW_DEVICE: 'Skanimi i parë nga kjo pajisje',
+  LATE_DEVICE: 'Pajisje e re, e regjistruar me vonesë',
   EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë sallës',
   EARLIER_DEVICE_CONFLICT: 'Më parë u provua nga një pajisje tjetër ose e huaj',
   LOCATION_UNCERTAIN: 'Larg sallës, me GPS të pasaktë',
@@ -67,6 +69,9 @@ export function scanPayload({ challenge = null, token, location }) {
   const position = location ? [location.latitude, location.longitude, location.accuracy] : null;
   return JSON.stringify(['attendly-scan-v1', challenge, token, position]);
 }
+
+/** Days a student has to register a phone (from the semester start or their enrollment); later ones go to review. */
+export const DEVICE_REGISTRATION_DAYS = 14;
 
 export const ScanRejectReason = Object.freeze({
   INVALID_TOKEN: 'INVALID_TOKEN',

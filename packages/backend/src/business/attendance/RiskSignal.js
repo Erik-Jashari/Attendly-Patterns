@@ -11,6 +11,7 @@ export class RiskSignal {
    */
   static #POINTS = Object.freeze({
     [RiskReason.NEW_DEVICE]: 10,
+    [RiskReason.LATE_DEVICE]: 40,
     [RiskReason.EARLIER_OUT_OF_RANGE]: 20,
     [RiskReason.EARLIER_DEVICE_CONFLICT]: 40,
     [RiskReason.LOCATION_UNCERTAIN]: 40,

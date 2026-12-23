@@ -212,6 +212,37 @@ export class AttendanceRepository {
     return count > 0;
   }
 
+  /**
+   * Forgets the phone that made the student's accepted scan in this session. A phone the student
+   * registered since then (after a reset) stays.
+   * @returns false if nothing was removed
+   */
+  async deleteDeviceOfScan(sessionId, studentId) {
+    const scan = await this.#db.scanAttempt.findFirst({
+      where: { sessionId, studentId, result: 'ACCEPTED' },
+      select: { deviceHash: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!scan?.deviceHash) return false;
+    const { count } = await this.#db.device.deleteMany({ where: { studentId, deviceHash: scan.deviceHash } });
+    return count > 0;
+  }
+
+  /**
+   * When the student could first register a phone for this course: the semester start or their
+   * enrollment, whichever is later (only the enrollment if the course has no semester).
+   * @returns {Promise<Date | null>} null if they are not enrolled
+   */
+  async findRegistrationStart(studentId, courseId) {
+    const enrollment = await this.#db.enrollment.findUnique({
+      where: { studentId_courseId: { studentId, courseId } },
+      select: { enrolledAt: true, course: { select: { semester: { select: { startDate: true } } } } },
+    });
+    if (!enrollment) return null;
+    const semesterStart = enrollment.course.semester?.startDate;
+    return semesterStart > enrollment.enrolledAt ? semesterStart : enrollment.enrolledAt;
+  }
+
   // ---------- scan log ----------
 
   logAttempt(data) {

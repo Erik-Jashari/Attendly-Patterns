@@ -3,6 +3,7 @@ import {
   AttendanceStatus,
   MANUAL_STATUSES,
   ReviewStatus,
+  RiskReason,
   ScanRejectReason,
   SessionEventType,
   scanPayload,
@@ -209,7 +210,8 @@ export class AttendanceService extends IAttendanceService {
    * Pre: the actor conducts the record's session, the record is not EXCUSED (that comes from a
    * justification), the new status differs, and the note has 3–300 characters.
    * Post: the record has the new status, method MANUAL, the professor and the note; an audit entry
-   * with the old and the new status. A pending review is settled by it.
+   * with the old and the new status. A pending review is settled by it
+   * (ABSENT rejects the scan, see reviewRecord).
    */
   async changeStatus(recordId, status, note, actor) {
     const text = AttendanceService.#checkManual(status, note);
@@ -221,22 +223,24 @@ export class AttendanceService extends IAttendanceService {
     }
     if (from === status) throw new InvalidStateError('Studenti e ka tashmë këtë status.');
 
+    const pending = record.reviewStatus === ReviewStatus.PENDING;
+    const rejected = pending && status === AttendanceStatus.ABSENT;
     const updated = await this.#repository.updateManual(recordId, from, {
       status,
       method: AttendanceMethod.MANUAL,
       markedById: actor.id,
       note: text,
-      ...(record.reviewStatus === ReviewStatus.PENDING && {
-        reviewStatus: status === AttendanceStatus.ABSENT ? ReviewStatus.REJECTED : ReviewStatus.CONFIRMED,
-      }),
+      ...(pending && { reviewStatus: rejected ? ReviewStatus.REJECTED : ReviewStatus.CONFIRMED }),
     });
     if (!updated) throw new InvalidStateError('Regjistrimi ndryshoi ndërkohë. Rifreskoni listën.');
+    const deviceRemoved = rejected && (await this.#forgetDeviceOf(record));
     await this.#record(actor, AuditAction.ATTENDANCE_CHANGED, recordId, {
       sessionId,
       studentId,
       from,
       to: status,
       note: text,
+      ...(deviceRemoved && { deviceRemoved }),
     });
     this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
     if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(session, [studentId]);
@@ -246,7 +250,8 @@ export class AttendanceService extends IAttendanceService {
   /**
    * Pre: the actor conducts the record's session, its review is PENDING, the decision is CONFIRMED or
    * REJECTED; rejecting needs a note of 3–300 characters.
-   * Post: CONFIRMED keeps the status; REJECTED makes the student ABSENT (MANUAL, with the note).
+   * Post: CONFIRMED keeps the status; REJECTED makes the student ABSENT (MANUAL, with the note)
+   * and forgets the phone if this scan registered it, so it cannot pass the next session.
    * An audit entry; of two simultaneous decisions only the first counts.
    */
   async reviewRecord(recordId, decision, note, actor) {
@@ -264,13 +269,14 @@ export class AttendanceService extends IAttendanceService {
       : {};
     const updated = await this.#repository.settleReview(recordId, { reviewStatus: decision, ...change });
     if (!updated) throw new InvalidStateError('Ky skanim nuk është në pritje të shqyrtimit.');
+    const deviceRemoved = rejected && (await this.#forgetDeviceOf(record));
     await this.#record(actor, AuditAction.ATTENDANCE_REVIEWED, recordId, {
       sessionId,
       studentId,
       decision,
       riskScore: record.riskScore,
       riskReasons: record.riskReasons,
-      ...(rejected && { from, to: updated.status, note: text }),
+      ...(rejected && { from, to: updated.status, note: text, deviceRemoved }),
     });
     this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status: updated.status });
     if (rejected) await this.#absencesRecorded(session, [studentId]);
@@ -290,6 +296,12 @@ export class AttendanceService extends IAttendanceService {
   }
 
   // ---------- helpers ----------
+
+  /** A rejected scan must not leave its phone registered. @returns {Promise<boolean>} whether one was removed */
+  async #forgetDeviceOf({ sessionId, studentId, riskReasons }) {
+    const registered = riskReasons.includes(RiskReason.NEW_DEVICE) || riskReasons.includes(RiskReason.LATE_DEVICE);
+    return registered && this.#repository.deleteDeviceOfScan(sessionId, studentId);
+  }
 
   async #sessionForToken(tokenValue) {
     try {
