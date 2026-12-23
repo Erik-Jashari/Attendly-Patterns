@@ -589,6 +589,98 @@ paths:
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
         '200': { description: Attempts }
+  /api/attendance/sessions/{id}/helper-code:
+    post:
+      tags: [attendance]
+      summary: A pairing code for the program on the professor's laptop
+      description: Six characters, for five minutes and one use. Only for an open session with Bluetooth on.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '201':
+          description: The code to type into the program
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { code: { type: string }, expiresAt: { type: string, format: date-time } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/attendance/sessions/{id}/helper:
+    get:
+      tags: [attendance]
+      summary: Whether the professor's laptop is broadcasting for this session
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: 'broadcasting: it asked for a room code in the last 40 seconds; codeWaiting: a pairing code is not used yet' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/attendance/helper/pair:
+    post:
+      tags: [attendance]
+      summary: The laptop program exchanges the pairing code for its own token
+      description: No login. The token is good only for the room code of that session; a new pairing replaces it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string } } }
+      responses:
+        '200': { description: 'token, course, room' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/helper/room-code:
+    get:
+      tags: [attendance]
+      summary: The code the laptop broadcasts over Bluetooth now
+      description: The bearer token is the one from `/helper/pair`, not a login. The code changes every 10 seconds.
+      responses:
+        '200':
+          description: The code (12 bytes, base64url) and how long until the next one
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { code: { type: string }, changesInMs: { type: integer } }
+        '401': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/attendance/sessions/{id}/proximity:
+    get:
+      tags: [attendance]
+      summary: Bluetooth evidence of the session's students (its professor)
+      description: Only students whose phone reported. A missing student or level NONE means no evidence, not absent.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: 'studentId, level (STRONG, SOME, NONE), signalDbm, otherRoom, reportedAt' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [attendance]
+      summary: The Bluetooth codes a student's phone heard, sent after its scan
+      description: |
+        Optional: a scan is complete without it. At most 2 minutes after the accepted scan, or during the second
+        check. Signed like a scan, by the same phone, over
+        `["attendly-proximity-v1",challenge,sessionId,[[code,rssi],...]]`, with a new challenge asked for after listening.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge, publicKey, signature, readings]
+              properties:
+                challenge: { type: string }
+                publicKey: { type: string }
+                signature: { type: string }
+                readings:
+                  type: array
+                  maxItems: 400
+                  items: { type: object, required: [code, rssi], properties: { code: { type: string }, rssi: { type: integer } } }
+      responses:
+        '204': { description: 'Received. The answer never says what the evidence was worth.' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
   /api/attendance/sessions/{id}/records:
     post:
       tags: [attendance]

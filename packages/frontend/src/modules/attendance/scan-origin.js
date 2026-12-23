@@ -1,5 +1,6 @@
 // Where a scan comes from: this browser's signature and the phone's position (anti-fraud).
 import { scanPayload } from '@attendly/shared';
+import { canHearRoom } from './room-signal.js';
 import { signWithScanKey } from './scan-key.js';
 
 /**
@@ -58,9 +59,17 @@ export function watchLocation({ timeoutMs = 10_000, geolocation = globalThis.nav
 /**
  * How to allow the location on this phone. The iPhone's menus are named in English.
  * @param {string} [userAgent]
+ * @param {boolean} [inApp] in the Android app the phone's settings decide, not a browser's
  * @returns {string[]} the steps
  */
-export function locationSteps(userAgent = globalThis.navigator?.userAgent ?? '') {
+export function locationSteps(userAgent = globalThis.navigator?.userAgent ?? '', inApp = canHearRoom()) {
+  if (inApp) {
+    return [
+      'Ndizni vendndodhjen e telefonit.',
+      'Te cilësimet e telefonit hapni Aplikacionet → Attendly → Lejet → Vendndodhja dhe lejojeni.',
+      'Hapeni përsëri aplikacionin.',
+    ];
+  }
   const reload = 'Rifreskoni këtë faqe dhe provoni përsëri.';
   if (/iPhone|iPad/.test(userAgent)) {
     return [

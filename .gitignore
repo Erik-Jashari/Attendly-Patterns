@@ -5,3 +5,7 @@ dist/
 HANDOFF.md
 
 .vs/
+
+# laptop-helper (.NET)
+laptop-helper/bin/
+laptop-helper/obj/

@@ -1,0 +1,9 @@
+{
+  "appId": "net.attendly.app",
+  "appName": "Attendly",
+  "webDir": "www",
+  "server": {
+    "url": "https://attendly.tail50e101.ts.net",
+    "errorPath": "offline.html"
+  }
+}

@@ -39,6 +39,24 @@ export function getSessionRoster(sessionId) {
   return request(sessionUrl(sessionId, '/roster'));
 }
 
+/** A code for the program on the professor's laptop. @returns {Promise<{code: string, expiresAt: string}>} */
+export function offerHelperPairing(sessionId) {
+  return request(sessionUrl(sessionId, '/helper-code'), { method: 'POST' }, 'Lidhja dështoi.');
+}
+
+/** @returns {Promise<{broadcasting: boolean, codeWaiting: boolean}>} */
+export function getHelperStatus(sessionId) {
+  return request(sessionUrl(sessionId, '/helper'));
+}
+
+/**
+ * Bluetooth evidence, only for students whose phone reported.
+ * @returns {Promise<Array<{studentId: string, level: 'STRONG' | 'SOME' | 'NONE', signalDbm: number | null}>>}
+ */
+export function getProximity(sessionId) {
+  return request(sessionUrl(sessionId, '/proximity'));
+}
+
 /** Scan attempts of the session that look like cheating, newest first. */
 export function getFlaggedAttempts(sessionId) {
   return request(sessionUrl(sessionId, '/flagged'));
@@ -91,4 +109,9 @@ export async function confirmPasskey(body) {
 export function sendScan(token, { challenge, publicKey, signature, verification, location }) {
   const body = { token, challenge, location, publicKey, signature, verification };
   return request('/api/attendance/scan', json('POST', body), 'Skanimi dështoi.');
+}
+
+/** The Bluetooth codes the app heard after a scan (the server answers with nothing). */
+export async function sendProximity(sessionId, report) {
+  await request(sessionUrl(sessionId, '/proximity'), json('POST', report));
 }

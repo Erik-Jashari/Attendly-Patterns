@@ -44,6 +44,7 @@ export const RiskReason = Object.freeze({
   EARLIER_OUT_OF_RANGE: 'EARLIER_OUT_OF_RANGE',
   EARLIER_DEVICE_CONFLICT: 'EARLIER_DEVICE_CONFLICT',
   LOCATION_UNCERTAIN: 'LOCATION_UNCERTAIN',
+  BLUETOOTH_OTHER_ROOM: 'BLUETOOTH_OTHER_ROOM',
 });
 
 export const RiskReasonLabels = Object.freeze({
@@ -52,6 +53,20 @@ export const RiskReasonLabels = Object.freeze({
   EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë sallës',
   EARLIER_DEVICE_CONFLICT: 'Më parë u provua nga një pajisje tjetër ose e huaj',
   LOCATION_UNCERTAIN: 'Larg sallës, me GPS të pasaktë',
+  BLUETOOTH_OTHER_ROOM: 'Bluetooth: më afër laptopit të një klase tjetër',
+});
+
+/** How near the professor's laptop a phone was, by Bluetooth. NONE = no evidence, never "absent". */
+export const ProximityLevel = Object.freeze({
+  STRONG: 'STRONG',
+  SOME: 'SOME',
+  NONE: 'NONE',
+});
+
+/** For the professor. NONE has no text on purpose: it must not look like something against the student. */
+export const ProximityLevelLabels = Object.freeze({
+  STRONG: 'Bluetooth: afër laptopit',
+  SOME: 'Bluetooth: në rrethinë',
 });
 
 /** Scans may not come from further than this (meters) when the phone's GPS is less accurate. */
@@ -68,6 +83,17 @@ export const MAX_ACCURACY_BONUS_METERS = 25;
 export function scanPayload({ challenge = null, token, location }) {
   const position = location ? [location.latitude, location.longitude, location.accuracy] : null;
   return JSON.stringify(['attendly-scan-v1', challenge, token, position]);
+}
+
+/**
+ * The text a phone signs when it reports the Bluetooth codes it heard, after its scan. Its first word differs
+ * from scanPayload's, so a signature of one can never be used for the other.
+ * @param {{challenge: string, sessionId: string, readings: {code: string, rssi: number}[]}} report
+ * @returns {string}
+ */
+export function proximityPayload({ challenge, sessionId, readings }) {
+  const heard = readings.map(({ code, rssi }) => [code, rssi]);
+  return JSON.stringify(['attendly-proximity-v1', challenge, sessionId, heard]);
 }
 
 /**

@@ -182,6 +182,25 @@ export class AttendanceRepository {
     return count === 1 ? this.findById(id) : null;
   }
 
+  /**
+   * Adds a risk reason found after the scan and sends the scan to review. Atomic: a scan the professor has
+   * already decided or changed by hand stays as it is, and the same reason counts once.
+   * @returns {Promise<boolean>} false if nothing changed
+   */
+  async addRiskForReview(id, reason, points) {
+    const { count } = await this.#db.attendanceRecord.updateMany({
+      where: {
+        id,
+        method: 'QR',
+        status: { in: ['PRESENT', 'LATE'] },
+        OR: [{ reviewStatus: null }, { reviewStatus: 'PENDING' }],
+        NOT: { riskReasons: { has: reason } },
+      },
+      data: { reviewStatus: 'PENDING', riskScore: { increment: points }, riskReasons: { push: reason } },
+    });
+    return count === 1;
+  }
+
   // ---------- devices ----------
 
   findDeviceByStudent(studentId) {

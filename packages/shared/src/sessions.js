@@ -162,9 +162,8 @@ export const SECURITY_SETTINGS = Object.freeze([
   {
     key: 'bluetoothLaptop',
     label: 'Bluetooth nga laptopi juaj',
-    help: 'Telefonat dëgjojnë një sinjal nga laptopi juaj.',
+    help: 'Telefonat Android dëgjojnë një sinjal nga laptopi juaj. Kërkon programin ndihmës; kush nuk dëgjon asgjë, nuk ndëshkohet.',
     presets: levels(false, true, true),
-    unavailable: 'Kërkon programin ndihmës dhe aplikacionin Android, ende jo.',
   },
   {
     key: 'bluetoothPeers',

@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
+import LaptopHelperPanel from '../attendance/LaptopHelperPanel.jsx';
 import LiveAttendanceList from '../attendance/LiveAttendanceList.jsx';
 import { canFloat, openFloatingWindow } from './floating-window.js';
 import './ProfessorSessionPage.css';
@@ -399,6 +400,9 @@ export default function ProfessorSessionPage() {
           <aside className={`card ps-attendees ${flaggedClass(openOne)}`} aria-label="Studentët e shënuar">
             {openOne.security?.secondCheck && (
               <SecondCheckPanel key={`check-${openOne.id}`} session={openOne} onStarted={reload} />
+            )}
+            {openOne.security?.bluetoothLaptop && (
+              <LaptopHelperPanel key={`helper-${openOne.id}`} sessionId={openOne.id} />
             )}
             <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} onCountChange={setMarkedCount} />
           </aside>

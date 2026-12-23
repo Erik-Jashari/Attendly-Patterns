@@ -15,6 +15,7 @@ export class RiskSignal {
     [RiskReason.EARLIER_OUT_OF_RANGE]: 20,
     [RiskReason.EARLIER_DEVICE_CONFLICT]: 40,
     [RiskReason.LOCATION_UNCERTAIN]: 40,
+    [RiskReason.BLUETOOTH_OTHER_ROOM]: 40,
   });
 
   /**

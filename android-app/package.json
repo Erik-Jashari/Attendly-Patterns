@@ -1,0 +1,18 @@
+{
+  "name": "@attendly/android-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android app: the Attendly website in a native shell that can also listen for the room code over Bluetooth",
+  "type": "module",
+  "scripts": {
+    "sync": "cap sync android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

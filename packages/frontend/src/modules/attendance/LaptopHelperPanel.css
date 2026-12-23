@@ -1,0 +1,12 @@
+.lh-panel {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lh-code {
+  font-family: Consolas, monospace;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+}

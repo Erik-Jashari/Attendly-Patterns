@@ -18,7 +18,11 @@ import { DuplicateScanRule } from './business/attendance/DuplicateScanRule.js';
 import { EarlierAttemptsRule } from './business/attendance/EarlierAttemptsRule.js';
 import { EnrollmentRule } from './business/attendance/EnrollmentRule.js';
 import { GeofenceRule } from './business/attendance/GeofenceRule.js';
+import { HelperPairingStore } from './business/attendance/HelperPairingStore.js';
+import { LaptopHelperService } from './business/attendance/LaptopHelperService.js';
 import { PasskeyService } from './business/attendance/PasskeyService.js';
+import { ProximityService } from './business/attendance/ProximityService.js';
+import { RoomCodeStore } from './business/attendance/RoomCodeStore.js';
 import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
 import { SignatureRule } from './business/attendance/SignatureRule.js';
@@ -65,7 +69,11 @@ import { ReportsRepository } from './data/reports/ReportsRepository.js';
 import { SessionsRepository } from './data/sessions/SessionsRepository.js';
 import { AttendanceController } from './presentation/attendance/AttendanceController.js';
 import { AttendanceRoutes } from './presentation/attendance/AttendanceRoutes.js';
+import { LaptopHelperController } from './presentation/attendance/LaptopHelperController.js';
+import { LaptopHelperRoutes } from './presentation/attendance/LaptopHelperRoutes.js';
 import { PasskeyController } from './presentation/attendance/PasskeyController.js';
+import { ProximityController } from './presentation/attendance/ProximityController.js';
+import { ProximityRoutes } from './presentation/attendance/ProximityRoutes.js';
 import { AuthController } from './presentation/auth/AuthController.js';
 import { AuthRoutes } from './presentation/auth/AuthRoutes.js';
 import { ReportsController } from './presentation/reports/ReportsController.js';
@@ -158,6 +166,16 @@ export function createApp() {
   });
   // Without this registration no absences are created when a session closes.
   sessionsService.addSessionClosedListener(attendanceService);
+  // Bluetooth evidence, reported by the phone after its scan.
+  const roomCodes = new RoomCodeStore(); // broadcast by the laptop, recognised in the phones' reports
+  const proximityService = new ProximityService({
+    repository: attendanceRepository,
+    sessions: sessionsService,
+    challenges: scanChallenges,
+    roomCodes,
+    events,
+  });
+  const laptopHelper = new LaptopHelperService({ sessions: sessionsService, pairings: new HelperPairingStore(), roomCodes });
   // Observer: the enrolled students are told when a session is cancelled.
   sessionsService.addSessionCancelledListener(notificationService);
 
@@ -224,6 +242,8 @@ export function createApp() {
       new PasskeyController(passkeyService, AuthGuard),
     ),
   );
+  app.use('/api/attendance', ProximityRoutes.create(new ProximityController(proximityService, AuthGuard), AuthGuard));
+  app.use('/api/attendance', LaptopHelperRoutes.create(new LaptopHelperController(laptopHelper, AuthGuard), AuthGuard));
   app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService)));
   app.use('/api/justifications', JustificationsRoutes.create(new JustificationsController(justificationsService)));
   app.use('/api/notifications', NotificationsRoutes.create(new NotificationsController(notificationService)));

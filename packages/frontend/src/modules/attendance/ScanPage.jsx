@@ -4,6 +4,7 @@ import { ScanCodeCollector } from '../sessions/ScanCodeCollector.js';
 import { confirmPasskey, getScanChallenge, registerPasskey, sendScan, startPasskey } from './attendance-api.js';
 import { confirmStudent } from './passkey.js';
 import { createQrReader } from './qr-reader.js';
+import { canHearRoom, reportRoomSignal } from './room-signal.js';
 import { locationSteps, signScan, watchLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
@@ -17,6 +18,7 @@ export default function ScanPage() {
   const [busy, setBusy] = useState(false); // the phone's prompt is open
   const [locationBlocked, setLocationBlocked] = useState(false); // stays visible after a refused scan
   const [message, setMessage] = useState(null);
+  const [listening, setListening] = useState(false); // only in the Android app, after an accepted scan
 
   const scanning = step === 'camera';
 
@@ -102,6 +104,10 @@ export default function ScanPage() {
       const text = record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] + review;
       setLocationBlocked(false); // this class did not need it
       setMessage({ ok: true, text });
+      if (!canHearRoom()) return;
+      setListening(true);
+      await reportRoomSignal(record.sessionId);
+      setListening(false);
     } catch (err) {
       setMessage({ ok: false, text: err.message });
     }
@@ -194,6 +200,12 @@ export default function ScanPage() {
       {message && (
         <p role="status" style={{ color: message.ok === false ? 'crimson' : undefined }}>
           {message.text}
+        </p>
+      )}
+      {listening && (
+        <p className="muted" role="status">
+          Telefoni po dëgjon për pak sekonda sinjalin Bluetooth të laptopit të profesorit, si provë që jeni pranë sallës. Mbajeni
+          aplikacionin hapur.
         </p>
       )}
     </section>

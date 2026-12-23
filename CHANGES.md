@@ -171,6 +171,16 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - **Late registration:** the two weeks start at the semester start or the student's enrollment in the course, whichever is later. After that a new phone (also after "Rivendos pajisjen") goes to review, because a friend's second browser or private tab looks exactly like a new phone.
 - Classes: `RiskSignal`, `RiskScore`, `EarlierAttemptsRule`, `AttendanceService.reviewRecord`, `ReviewPanel`.
 
+### Bluetooth evidence (server, laptop helper and Android app)
+- The professor's laptop broadcasts a **room code** that changes every 10 seconds. After an accepted scan, the student's phone reports the codes it heard and how strong they were, in a **separate signed request**. The scan itself did not change.
+- The median signal gives **strong**, **some** or **no** evidence. No evidence never counts against a student: the website and iPhones cannot send any.
+- If **another class's laptop** is at least 10 dB louder than the student's own, the scan goes to review with 40 points. A decision the professor has already made stays.
+- **Laptop helper:** a small Windows program ([laptop-helper](laptop-helper/README.md)) does the broadcasting. The session page gives a six-character code (five minutes, one use); the program exchanges it for a token that is good only for that session's room code, so it never sees the professor's login.
+- The switch "Bluetooth nga laptopi juaj" is on for Standard and Strict. Only the Android app can report; no report never counts against a student.
+- The professor's list shows the evidence under the student's name ("Bluetooth: afër laptopit" or "në rrethinë", with the signal). No evidence shows nothing.
+- **Android app** ([android-app](android-app/README.md)): the website in a native shell that also listens for 6 seconds after an accepted scan. The website itself still scans without it.
+- Classes: `ProximityService`, `ProximityEvidence`, `RoomCodeStore`, `ProximityController`, `ProximityRoutes`, `HelperPairingStore`, `LaptopHelperService`, `LaptopHelperController`, `LaptopHelperRoutes`, `LaptopHelperPanel`, `RoomListenerPlugin`; `room-signal.js`.
+
 ### The professor can correct attendance
 - The live list now shows **every enrolled student**: who scanned (and when), who was marked by hand, and who is still missing.
 - The professor can **mark a student by hand** (e.g. a dead phone) or **change a status** (e.g. absent → present), during the lesson or after it is closed ("Prezenca" button on a closed session).
@@ -340,10 +350,11 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | Surprise second check | no | no | yes |
 | Face, fingerprint or PIN | no | no | yes |
 | List of unusual scans | hidden | shown | shown |
+| Bluetooth from the professor's laptop | no | yes | yes |
 | Floating QR window | yes | yes | yes |
 
 - Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
-- Checks that are not built yet (campus network, Bluetooth, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- Checks that are not built yet (campus network, Bluetooth between students, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
 - If the administrator requires location for a course, the professor cannot turn it off.
 - The rules are **copied onto the session when it opens**. A change applies from the next session.
 
@@ -478,6 +489,9 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
 - The charts have no dark theme, like the rest of the app.
 - A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
+- Bluetooth shows that a phone was **near** the laptop, not in the room: it passes through floors. The phone reports the signal itself, so a modified app can invent it. The evidence is in memory, so a restart forgets it.
+- The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Classes that ask for face, fingerprint or PIN need the browser: the app's web view has no passkeys.
+- The laptop pairing is in memory too: after a server restart the professor pairs again. Whoever sees the pairing code first can use it, so it should not be on the projector ("Projektor" shows only the QR).
 - Scan challenges are also kept in memory: a restart forgets the open ones, and the student scans again.
 - The `EventHub` lives in the server's memory, so live events also assume **one backend instance** (several would need e.g. PostgreSQL LISTEN/NOTIFY or Redis).
 - An open event stream stays open after the 15-minute login token expires; it is checked when it opens and when it reconnects.

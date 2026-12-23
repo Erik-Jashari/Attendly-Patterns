@@ -1,7 +1,7 @@
-import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ReviewStatus, SessionEventType } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevelLabels, ReviewStatus, SessionEventType } from '@attendly/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
-import { changeRecord, getSessionRoster, markStudent } from './attendance-api.js';
+import { changeRecord, getProximity, getSessionRoster, markStudent } from './attendance-api.js';
 import FlaggedAttemptsPanel from './FlaggedAttemptsPanel.jsx';
 import ReviewPanel from './ReviewPanel.jsx';
 import './LiveAttendanceList.css';
@@ -45,12 +45,16 @@ function origin(record) {
  */
 export default function LiveAttendanceList({ sessionId, onCountChange }) {
   const [roster, setRoster] = useState(null);
+  const [signals, setSignals] = useState(new Map()); // Bluetooth evidence by studentId
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // studentId of the open editor
 
   const load = useCallback(async () => {
     try {
-      setRoster(await getSessionRoster(sessionId));
+      // The Bluetooth evidence is extra: the list must work without it.
+      const [students, evidence] = await Promise.all([getSessionRoster(sessionId), getProximity(sessionId).catch(() => null)]);
+      setRoster(students);
+      if (evidence) setSignals(new Map(evidence.map((e) => [e.studentId, e])));
       setError(null);
     } catch (err) {
       setError(err.message);
@@ -99,6 +103,7 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
             {origin(row.record)}
           </span>
         )}
+        {isMarked(row.record) && <SignalText signal={signals.get(row.student.id)} />}
       </div>
       <div className="la-actions">
         {row.record && <span className={`badge ${STATUS_BADGE[row.record.status]}`}>{STATUS_TEXT[row.record.status]}</span>}
@@ -140,6 +145,17 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
       )}
 
       <FlaggedAttemptsPanel sessionId={sessionId} />
+    </div>
+  );
+}
+
+/** What the student's phone heard from the laptop. Nothing heard, or no app: nothing is shown. */
+function SignalText({ signal }) {
+  const label = ProximityLevelLabels[signal?.level];
+  if (!label) return null;
+  return (
+    <div className="muted la-origin">
+      {label} ({signal.signalDbm} dBm)
     </div>
   );
 }

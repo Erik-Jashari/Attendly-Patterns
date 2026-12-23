@@ -161,6 +161,26 @@ Friends sitting together somewhere else hear only each other, so their group nev
 
 If the helper is not installed, everything else still works.
 
+### Decision, 23 December: the codes travel in their own request
+
+The phone does not add the codes it heard to the scan. It sends them afterwards, to `POST /api/attendance/sessions/:id/proximity`. `scanPayload()` and `POST /api/attendance/scan` stay exactly as they are.
+
+**Why:** a scan does not wait 5 to 20 seconds for Bluetooth, pages that are open or cached keep working, and the website and iPhones need no change.
+
+| Possible problem | Result |
+| --- | --- |
+| Old or cached pages sign the old text | No problem: that text did not change, and a test fixes it |
+| A report is changed, replayed or sent from another phone | Refused: it has its own signed text (`proximityPayload()`), a one-time challenge, and must come from the student's registered phone |
+| A signature of a scan is used for a report, or the other way round | Refused: the two texts start with different words |
+| A report without a scan, or long after it | Refused: the student's own scan must be at most 2 minutes old, or the second check must be running |
+| The challenge expires while the phone listens | The app must ask for the challenge **after** listening; it lives 30 s |
+| The report never arrives (app closed, no signal, or left out on purpose) | Counts as "no evidence", never against the student. So a cheater can hide a bad result, but gains nothing from it |
+| The professor confirms the scan before the report arrives | The professor's decision stays |
+| A friend in the room forwards the code, or a modified app invents the signal strength | **Not solved**, and sending it inside the scan would not solve it either. Bluetooth stays evidence only |
+| The server restarts | The evidence is lost (it is in memory). A scan already sent to review stays there |
+
+**Found while checking, still open for the app:** the app and the phone's browser do not share storage, so the app has its own signing key. A student who has already scanned on the website is refused in the app as "another phone" (`DEVICE_MISMATCH`) until an admin resets the device, and then the website is refused instead. For the demo, use students who have not scanned yet, or reset them first.
+
 ### Large rooms: the classmate chain
 
 In a room of 100 or more, the laptop only has to reach the front rows. The front rows confirm the middle, and the middle confirms the back.
