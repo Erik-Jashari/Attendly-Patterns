@@ -12,7 +12,7 @@ The website keeps working for scanning without the app.
 
 | Class | Does |
 |---|---|
-| `MainActivity` | Shows the site and registers the listener |
+| `MainActivity` | Shows the site, registers the listener and allows passkeys in the web view |
 | `RoomListenerPlugin` | Asks for the Bluetooth permission, listens, returns `{ readings: [{ code, rssi }] }`. The signal's format is in [laptop-helper](../laptop-helper/README.md) |
 
 ## Build and install
@@ -28,8 +28,16 @@ cd android
 
 If Gradle finds no Java, set `JAVA_HOME` to `C:\Program Files\Android\Android Studio\jbr`. The APK is `android/app/build/outputs/apk/debug/app-debug.apk`; it can also be sent to a phone and opened there. It is a debug build: fine for the demo, not for publishing.
 
+## Face, fingerprint or PIN (Strict classes)
+
+The website's own passkey code runs in the app. Android and the server accept it only for app builds they know, by the certificate the APK is signed with:
+
+- `packages/frontend/public/.well-known/assetlinks.json`: the site names the app (Android checks this)
+- `ANDROID_CERTIFICATES` in `PasskeyService.js`: the server accepts answers from it
+
+**Only the APK built on Albion's laptop is listed.** A debug build from another computer has another certificate: everything works in it except this. To add one, put its SHA-256 (`./gradlew signingReport`) in both places. A test checks that the server accepts every certificate in the file.
+
 ## Limits
 
 - The app has its own signing key. A student who has already scanned in the phone's browser is refused in the app as another phone until the device is reset, and the other way round.
-- Classes that ask for face, fingerprint or PIN (Strict) cannot be scanned in the app yet: Android's web view has no passkeys. Use the browser for them.
-- Android 8 or later.
+- Android 8 or later. Face, fingerprint or PIN also needs an up-to-date Android System WebView and a screen lock.

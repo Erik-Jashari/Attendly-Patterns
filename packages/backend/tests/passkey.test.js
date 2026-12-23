@@ -1,7 +1,8 @@
-/* global fetch */
+/* global fetch, URL */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { passkeyPayload } from '@attendly/shared';
 import express from 'express';
@@ -168,6 +169,24 @@ test('passkey: another address, another challenge and an expired one are refused
   const late = await service.start('s1');
   clock.now = new Date(clock.now.getTime() + 120_000);
   await refused(service.confirm('s1', { response: chip.confirm(late.options) }));
+});
+
+test('passkey: the Android app that the website trusts may answer, another app may not', async () => {
+  const file = new URL('../../frontend/public/.well-known/assetlinks.json', import.meta.url);
+  const [{ target }] = JSON.parse(readFileSync(file, 'utf8'));
+  const appOrigin = (hex) => `android:apk-key-hash:${b64(Buffer.from(hex.replaceAll(':', ''), 'hex'))}`;
+  for (const certificate of target.sha256_cert_fingerprints) {
+    const { service, chip, key } = setup();
+    const origin = appOrigin(certificate);
+    const first = await service.start('s1');
+    await service.register('s1', key.proof(chip.register(first.options, { origin })));
+    // The same passkey works in the app and in the browser.
+    await service.confirm('s1', { response: chip.confirm((await service.start('s1')).options, { origin }) });
+    await service.confirm('s1', { response: chip.confirm((await service.start('s1')).options) });
+    const { options } = await service.start('s1');
+    const other = appOrigin(randomBytes(32).toString('hex'));
+    await refused(service.confirm('s1', { response: chip.confirm(options, { origin: other }) }));
+  }
 });
 
 test('passkey: a captured answer cannot be sent again, also not at the same time', async () => {

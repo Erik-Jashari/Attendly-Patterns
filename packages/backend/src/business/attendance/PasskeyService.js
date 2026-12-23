@@ -10,6 +10,18 @@ import { ScanChallengeStore } from './ScanChallengeStore.js';
 import { ScanKey } from './ScanKey.js';
 import { ScanRejectedError } from './ScanRejectedError.js';
 
+/**
+ * Certificates (SHA-256) that our Android app is signed with. The same list is in the website's
+ * .well-known/assetlinks.json, which tells Android that the app may use this site's passkeys.
+ */
+const ANDROID_CERTIFICATES = [
+  '0F:41:F6:CB:47:A5:60:F7:57:E9:77:93:2A:EB:B8:FF:FB:97:C7:68:93:9C:DD:8B:22:10:3C:B0:43:7C:2C:F6',
+];
+
+/** What Android writes as the "address" of a passkey answer given inside an app. */
+const androidOrigin = (certificate) =>
+  `android:apk-key-hash:${Buffer.from(certificate.replaceAll(':', ''), 'hex').toString('base64url')}`;
+
 /** ES256 (phones) and RS256 (Windows Hello). */
 const ALGORITHMS = [-7, -257];
 /** How long the student has to answer the phone's prompt. */
@@ -28,7 +40,7 @@ export class PasskeyService {
   #repository;
   #verifications;
   #challenges;
-  #origin;
+  #origins;
   #rpId;
 
   /**
@@ -36,14 +48,21 @@ export class PasskeyService {
    * @param {import('../../data/attendance/AttendanceRepository.js').AttendanceRepository} deps.repository
    * @param {ScanChallengeStore} deps.verifications shared with the UserVerificationRule
    * @param {string} deps.publicUrl the address students open; passkeys only work there
+   * @param {string[]} [deps.androidCertificates] the app builds that may answer too
    * @param {ScanChallengeStore} [deps.challenges] the values the phone must sign
    */
-  constructor({ repository, verifications, publicUrl, challenges = new ScanChallengeStore(PROMPT_MS) }) {
+  constructor({
+    repository,
+    verifications,
+    publicUrl,
+    androidCertificates = ANDROID_CERTIFICATES,
+    challenges = new ScanChallengeStore(PROMPT_MS),
+  }) {
     const { origin, hostname } = new URL(publicUrl);
     this.#repository = repository;
     this.#verifications = verifications;
     this.#challenges = challenges;
-    this.#origin = origin;
+    this.#origins = [origin, ...androidCertificates.map(androidOrigin)];
     this.#rpId = hostname;
   }
 
@@ -131,7 +150,7 @@ export class PasskeyService {
   async #verified(studentId, verify) {
     const info = await verify({
       expectedChallenge: (challenge) => this.#challenges.consume(challenge, studentId),
-      expectedOrigin: this.#origin,
+      expectedOrigin: this.#origins,
       expectedRPID: this.#rpId,
       requireUserVerification: true,
     }).catch(() => null);

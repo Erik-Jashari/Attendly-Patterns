@@ -148,6 +148,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - The first time creates a **passkey** (WebAuthn) on the phone. The face or fingerprint never leaves it: the server stores a public key.
 - Only the student's registered phone can add the passkey, so a friend who just knows the password cannot. **"Rivendos pajisjen"** removes the passkey too.
 - A scan without the confirmation is refused (`VERIFICATION_REQUIRED`). If a phone cannot do it, the professor marks the student by hand.
+- It works in the Android app too: the site names the app in `.well-known/assetlinks.json`, and the server accepts that app's certificate besides the site's address.
 - Classes: `PasskeyService`, `UserVerificationRule`, `PasskeyController`; frontend `passkey.js`.
 
 ### Every attempt is logged, suspicious ones are flagged
@@ -491,7 +492,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - The charts have no dark theme, like the rest of the app.
 - A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
 - Bluetooth shows that a phone was **near** the laptop, not in the room: it passes through floors. The phone reports the signal itself, so a modified app can invent it. The evidence is in memory, so a restart forgets it.
-- The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Classes that ask for face, fingerprint or PIN need the browser: the app's web view has no passkeys.
+- The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Face, fingerprint or PIN works in the app only for builds whose certificate the site and the server list (`android-app/README.md`).
 - The laptop helper is not signed (a certificate costs money), so Windows and the browser warn at the first download. It is Windows only.
 - The laptop pairing is in memory too: after a server restart the professor pairs again. Whoever sees the pairing code first can use it, so it should not be on the projector ("Projektor" shows only the QR).
 - Scan challenges are also kept in memory: a restart forgets the open ones, and the student scans again.

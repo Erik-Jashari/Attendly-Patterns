@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.attendly.app",
+      "sha256_cert_fingerprints": [
+        "0F:41:F6:CB:47:A5:60:F7:57:E9:77:93:2A:EB:B8:FF:FB:97:C7:68:93:9C:DD:8B:22:10:3C:B0:43:7C:2C:F6"
+      ]
+    }
+  }
+]
