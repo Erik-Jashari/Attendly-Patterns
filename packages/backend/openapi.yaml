@@ -429,6 +429,7 @@ paths:
       description: |
         Checked in order (Strategy): active student, enrolled, not already scanned, signed by the
         phone's key, with an unused challenge, inside the room's geofence (if the room has one), the student's own device.
+        At most 25 m of the phone's GPS error counts as inside the room; a scan that needs more goes to review.
         A scan that breaks no rule but looks unusual is accepted with `reviewStatus: PENDING`.
         The signature (ECDSA P-256, SHA-256) covers the JSON text
         `["attendly-scan-v1",challenge,token,[latitude,longitude,accuracy]]`, with `null` when there is no location. A refused attempt may be flagged.

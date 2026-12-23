@@ -42,16 +42,21 @@ export const RiskReason = Object.freeze({
   NEW_DEVICE: 'NEW_DEVICE',
   EARLIER_OUT_OF_RANGE: 'EARLIER_OUT_OF_RANGE',
   EARLIER_DEVICE_CONFLICT: 'EARLIER_DEVICE_CONFLICT',
+  LOCATION_UNCERTAIN: 'LOCATION_UNCERTAIN',
 });
 
 export const RiskReasonLabels = Object.freeze({
   NEW_DEVICE: 'Skanimi i parë nga kjo pajisje',
   EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë sallës',
   EARLIER_DEVICE_CONFLICT: 'Më parë u provua nga një pajisje tjetër ose e huaj',
+  LOCATION_UNCERTAIN: 'Larg sallës, me GPS të pasaktë',
 });
 
 /** Scans may not come from further than this (meters) when the phone's GPS is less accurate. */
 export const MAX_LOCATION_ACCURACY_METERS = 100;
+
+/** At most this much (meters) of the phone's own GPS error counts as inside the room; beyond it, review. */
+export const MAX_ACCURACY_BONUS_METERS = 25;
 
 /**
  * The text a phone signs for one scan. Browser and server both build it here, so they cannot differ.

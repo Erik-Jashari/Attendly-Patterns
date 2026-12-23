@@ -125,7 +125,8 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 In v1 a student could send the QR code to a friend at home, or a friend could scan for them. Now every scan says where it comes from, and the professor sees what looks wrong.
 
 ### Location check (geofence)
-- For a course with **"require location"** on, the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy.
+- For a course with **"require location"** on, the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy, of which **at most 25 m** counts. The phone reports its own accuracy, so it could simply claim a large error.
+- A scan that only fits with a larger error (up to 100 m) is accepted but **needs review**. Further away it is refused and flagged.
 - A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
 - If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
 - Class: `GeofenceRule` (haversine distance).
@@ -152,6 +153,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 | First scan from a new phone | 10 |
 | Earlier attempt from outside the room, same session | 20 |
 | Earlier attempt from another or someone else's phone, same session | 40 |
+| Location fits only with more than 25 m of GPS error | 40 |
 
 - The professor sees these scans under **"Për shqyrtim"**, with the reasons, during the lesson and after it. **Confirm** keeps the status; **reject** needs a note and makes the student absent. Both go to the audit log.
 - Until then the student counts as present (or late), so the reports do not change. The student is told that the scan will be reviewed, but not the reasons.

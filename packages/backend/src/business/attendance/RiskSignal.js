@@ -13,17 +13,27 @@ export class RiskSignal {
     [RiskReason.NEW_DEVICE]: 10,
     [RiskReason.EARLIER_OUT_OF_RANGE]: 20,
     [RiskReason.EARLIER_DEVICE_CONFLICT]: 40,
+    [RiskReason.LOCATION_UNCERTAIN]: 40,
   });
 
-  /** Use RiskSignal.of. */
-  constructor(points, reason) {
+  /**
+   * Use RiskSignal.NONE, clean or of.
+   * @param {{distanceMeters?: number}} [details] what the rule measured, for the scan log
+   */
+  constructor(points, reason, details = {}) {
     this.points = points;
     this.reason = reason;
+    this.details = details;
     Object.freeze(this);
   }
 
+  /** A clean pass of a rule that measured something. */
+  static clean(details) {
+    return new RiskSignal(0, null, details);
+  }
+
   /** @param {keyof typeof RiskReason} reason */
-  static of(reason) {
-    return new RiskSignal(RiskSignal.#POINTS[reason], reason);
+  static of(reason, details) {
+    return new RiskSignal(RiskSignal.#POINTS[reason], reason, details);
   }
 }

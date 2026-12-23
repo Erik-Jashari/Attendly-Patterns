@@ -219,10 +219,37 @@ test('geofence: inside the radius passes, outside is OUT_OF_RANGE, flagged, with
   assert.ok(Math.abs(rejected.distanceMeters - 400) <= 1, `distance ${rejected.distanceMeters}`);
 });
 
-test('geofence: the phone accuracy is added to the radius (radius 50 + accuracy 30 = 80 m)', async () => {
-  const { service } = setup();
-  await scanFrom(service, 's1', { location: metersNorth(75, 30) });
-  await rejects(scanFrom(service, 's2', { location: metersNorth(85, 30) }), 'OUT_OF_RANGE');
+/** The outcome of one first scan from this position: the review status, or the refusal's reason. */
+async function scanAt(meters, accuracy) {
+  const { service, repository } = setup();
+  try {
+    const { reviewStatus, riskReasons } = await scanFrom(service, 's1', { location: metersNorth(meters, accuracy) });
+    assert.equal(riskReasons.includes('LOCATION_UNCERTAIN'), reviewStatus === 'PENDING');
+    assert.equal(repository.attempts[0].distanceMeters, meters);
+    return reviewStatus ?? 'PRESENT';
+  } catch (err) {
+    return err.reason;
+  }
+}
+
+test('geofence: an accuracy up to 25 m is added in full (radius 50 + 20 = 70 m)', async () => {
+  assert.equal(await scanAt(70, 20), 'PRESENT');
+  assert.equal(await scanAt(71, 20), 'OUT_OF_RANGE');
+  assert.equal(await scanAt(75, 25), 'PRESENT');
+  assert.equal(await scanAt(76, 25), 'OUT_OF_RANGE');
+});
+
+test('geofence: beyond 25 m of accuracy the scan needs review, up to radius + the full accuracy', async () => {
+  assert.equal(await scanAt(75, 30), 'PRESENT');
+  assert.equal(await scanAt(76, 30), 'PENDING');
+  assert.equal(await scanAt(80, 30), 'PENDING');
+  assert.equal(await scanAt(81, 30), 'OUT_OF_RANGE');
+  assert.equal(await scanAt(40, 60), 'PRESENT', 'bad GPS but clearly inside');
+});
+
+test('geofence: 140 m away claiming 100 m of error is no longer simply present', async () => {
+  assert.equal(await scanAt(140, 100), 'PENDING');
+  assert.equal(await scanAt(151, 100), 'OUT_OF_RANGE');
 });
 
 test('geofence: missing location or accuracy worse than 100 m is refused (not flagged)', async () => {

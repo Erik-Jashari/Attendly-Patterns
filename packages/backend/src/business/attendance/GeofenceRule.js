@@ -1,4 +1,9 @@
-import { MAX_LOCATION_ACCURACY_METERS, ScanRejectReason } from '@attendly/shared';
+import {
+  MAX_ACCURACY_BONUS_METERS,
+  MAX_LOCATION_ACCURACY_METERS,
+  RiskReason,
+  ScanRejectReason,
+} from '@attendly/shared';
 import { RiskSignal } from './RiskSignal.js';
 import { ScanRejectedError } from './ScanRejectedError.js';
 import { ScanRule } from './ScanRule.js';
@@ -7,8 +12,10 @@ const EARTH_RADIUS_METERS = 6_371_000;
 
 /**
  * The scan must come from inside the session's room, for courses with "require location".
- * Allowed distance = room radius + the phone's accuracy (at most 100 m): a phone that knows its
- * position only to ±40 m may be up to 40 m further away than the radius.
+ * The phone reports its own accuracy, so it is trusted only a little:
+ *  - up to radius + accuracy, at most 25 m of it: inside;
+ *  - further, but within radius + the full accuracy (at most 100 m): risk points, the professor decides;
+ *  - further than that: refused and flagged.
  *
  * Skipped when the course does not require location, or the room has no position set (nothing to
  * compare with). GPS can be spoofed: this raises the cost of cheating, it does not prevent it.
@@ -35,7 +42,10 @@ export class GeofenceRule extends ScanRule {
     if (distanceMeters > room.radiusMeters + location.accuracy) {
       throw new ScanRejectedError(ScanRejectReason.OUT_OF_RANGE, { flagged: true, details: { distanceMeters } });
     }
-    return RiskSignal.NONE;
+    if (distanceMeters > room.radiusMeters + Math.min(location.accuracy, MAX_ACCURACY_BONUS_METERS)) {
+      return RiskSignal.of(RiskReason.LOCATION_UNCERTAIN, { distanceMeters });
+    }
+    return RiskSignal.clean({ distanceMeters });
   }
 
   /**

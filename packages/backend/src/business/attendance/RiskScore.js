@@ -10,6 +10,8 @@ export class RiskScore {
     const raised = signals.filter((signal) => signal.points > 0);
     this.points = raised.reduce((sum, signal) => sum + signal.points, 0);
     this.reasons = Object.freeze(raised.map((signal) => signal.reason));
+    /** What the rules measured, for the scan log. @type {{distanceMeters?: number}} */
+    this.details = Object.assign({}, ...signals.map((signal) => signal.details));
     Object.freeze(this);
   }
 

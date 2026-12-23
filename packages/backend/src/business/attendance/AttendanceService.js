@@ -98,6 +98,8 @@ export class AttendanceService extends IAttendanceService {
         }),
       );
 
+      attempt.distanceMeters = risk.details.distanceMeters;
+
       const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
       const record = await this.#repository.create({
         sessionId: session.id,
@@ -327,7 +329,7 @@ export class AttendanceService extends IAttendanceService {
   }
 
   /** A failing log write is reported but never changes the answer the student gets. */
-  async #logAttempt({ studentId, sessionId, location, deviceHash, ip, error }) {
+  async #logAttempt({ studentId, sessionId, location, deviceHash, ip, distanceMeters, error }) {
     const rejected = error instanceof ScanRejectedError;
     try {
       await this.#repository.logAttempt({
@@ -339,7 +341,7 @@ export class AttendanceService extends IAttendanceService {
         latitude: location?.latitude ?? null,
         longitude: location?.longitude ?? null,
         accuracy: location?.accuracy ?? null,
-        distanceMeters: rejected ? (error.details.distanceMeters ?? null) : null,
+        distanceMeters: (rejected ? error.details.distanceMeters : distanceMeters) ?? null,
         deviceHash,
         ip,
       });
