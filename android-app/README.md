@@ -1,6 +1,6 @@
 # Android app
 
-The Attendly website in a native shell (Capacitor), for one thing a website cannot do: listen for the Bluetooth signal of the professor's laptop. Login, camera, location and signing are the website's own code, so the app needs no separate update when the site changes.
+The Attendly website in a native shell (Capacitor), for one thing a website cannot do: Bluetooth. It listens for the professor's laptop and for classmates' phones, and lets them hear this phone. Login, camera, location and signing are the website's own code, so the app needs no separate update when the site changes.
 
 The website keeps working for scanning without the app.
 
@@ -8,12 +8,13 @@ The website keeps working for scanning without the app.
 
 1. The app opens the address in `capacitor.config.json` (`server.url`).
 2. The student scans as on the website.
-3. After an accepted scan the page calls `RoomListener.listen()` for 6 seconds, asks for a challenge, signs the codes and sends them (`packages/frontend/src/modules/attendance/room-signal.js`).
+3. After an accepted scan the page gets a random code and calls `RoomListener.broadcast()`: the phone sends it for two minutes, also while the student does something else. It has no name or device ID in it.
+4. The page calls `RoomListener.listen()` for 6 seconds, asks for a challenge, signs the codes and sends them (`packages/frontend/src/modules/attendance/room-signal.js`).
 
 | Class | Does |
 |---|---|
 | `MainActivity` | Shows the site, registers the listener and allows passkeys in the web view |
-| `RoomListenerPlugin` | Asks for the Bluetooth permission, listens, returns `{ readings: [{ code, rssi }] }`. The signal's format is in [laptop-helper](../laptop-helper/README.md) |
+| `RoomListenerPlugin` | Asks for the Bluetooth permission, broadcasts one code, listens, returns `{ readings: [{ code, rssi }] }`. The signal's format is in [laptop-helper](../laptop-helper/README.md) |
 
 ## Build and install
 

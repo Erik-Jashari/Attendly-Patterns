@@ -168,9 +168,8 @@ export const SECURITY_SETTINGS = Object.freeze([
   {
     key: 'bluetoothPeers',
     label: 'Bluetooth mes studentëve',
-    help: 'Telefonat afër e konfirmojnë njëri-tjetrin.',
+    help: 'Telefonat Android afër e konfirmojnë njëri-tjetrin, edhe në rreshtat e fundit. Punon vetëm bashkë me Bluetooth nga laptopi juaj.',
     presets: levels(false, true, true),
-    unavailable: 'Kërkon aplikacionin Android, ende jo.',
   },
   {
     key: 'userVerification',

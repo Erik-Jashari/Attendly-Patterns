@@ -204,8 +204,8 @@ export default function ScanPage() {
       )}
       {listening && (
         <p className="muted" role="status">
-          Telefoni po dëgjon për pak sekonda sinjalin Bluetooth të laptopit të profesorit, si provë që jeni pranë sallës. Mbajeni
-          aplikacionin hapur.
+          Telefoni po dëgjon për pak sekonda sinjalin Bluetooth të laptopit të profesorit dhe të telefonave afër, si provë që
+          jeni pranë sallës. Për dy minuta dërgon edhe vetë një kod të rastësishëm. Mbajeni aplikacionin hapur.
         </p>
       )}
     </section>

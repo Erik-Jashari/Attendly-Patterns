@@ -1,4 +1,4 @@
-import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevelLabels, ReviewStatus, SessionEventType } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevel, ProximityLevelLabels, ReviewStatus, SessionEventType } from '@attendly/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import { changeRecord, getProximity, getSessionRoster, markStudent } from './attendance-api.js';
@@ -149,13 +149,13 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
   );
 }
 
-/** What the student's phone heard from the laptop. Nothing heard, or no app: nothing is shown. */
+/** What the student's phone heard from the laptop, or how many classmates' phones connect it. Nothing heard, or no app: nothing is shown. */
 function SignalText({ signal }) {
   const label = ProximityLevelLabels[signal?.level];
   if (!label) return null;
   return (
     <div className="muted la-origin">
-      {label} ({signal.signalDbm} dBm)
+      {label} ({signal.level === ProximityLevel.CLASSMATES ? signal.classmates : `${signal.signalDbm} dBm`})
     </div>
   );
 }

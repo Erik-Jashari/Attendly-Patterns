@@ -49,6 +49,8 @@ Bluetooth LE manufacturer data, 14 bytes:
 | Bytes 0–1 | `41 54` ("AT") |
 | Bytes 2–13 | the room code, 12 bytes. The app sends it to the server as base64url (16 characters) |
 
+Students' phones broadcast their own codes in the same format; only the server knows which code is whose.
+
 ## Classes
 
 | Class | Does |

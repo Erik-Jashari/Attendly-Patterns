@@ -11,6 +11,21 @@ export class ProximityEvidence {
   static OTHER_ROOM_DB = 10;
 
   /**
+   * @param {{code: string, rssi: number}[]} readings
+   * @param {(code: string) => string | null} senderOf who sends this code; null = ignore it
+   * @returns {Map<string, number>} the median signal of every sender that was heard often enough
+   */
+  static medians(readings, senderOf) {
+    const signals = new Map();
+    for (const { code, rssi } of readings) {
+      const sender = senderOf(code);
+      if (sender) signals.set(sender, [...(signals.get(sender) ?? []), rssi]);
+    }
+    const enough = [...signals].filter(([, values]) => values.length >= ProximityEvidence.MIN_READINGS);
+    return new Map(enough.map(([sender, values]) => [sender, median(values)]));
+  }
+
+  /**
    * @param {object} data
    * @param {string} data.sessionId the session the student scanned in
    * @param {{code: string, rssi: number}[]} data.readings every message the phone heard
@@ -18,19 +33,8 @@ export class ProximityEvidence {
    * @param {boolean} data.ownBroadcasting without it, hearing only another class proves nothing
    */
   static from({ sessionId, readings, sessionOf, ownBroadcasting }) {
-    const signals = new Map();
-    for (const { code, rssi } of readings) {
-      const heard = sessionOf(code);
-      if (heard) signals.set(heard, [...(signals.get(heard) ?? []), rssi]);
-    }
-    let own = null;
-    let other = -Infinity;
-    for (const [heard, values] of signals) {
-      if (values.length < ProximityEvidence.MIN_READINGS) continue;
-      const signal = median(values);
-      if (heard === sessionId) own = signal;
-      else other = Math.max(other, signal);
-    }
+    const { [sessionId]: own = null, ...others } = Object.fromEntries(ProximityEvidence.medians(readings, sessionOf));
+    const other = Math.max(-Infinity, ...Object.values(others));
     const otherRoom =
       ownBroadcasting &&
       other >= ProximityEvidence.WEAK_DBM &&

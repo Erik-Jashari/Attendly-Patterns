@@ -648,10 +648,10 @@ paths:
     get:
       tags: [attendance]
       summary: Bluetooth evidence of the session's students (its professor)
-      description: Only students whose phone reported. A missing student or level NONE means no evidence, not absent.
+      description: Only students whose phone reported or was heard by enough classmates. A missing student or level NONE means no evidence, not absent.
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
-        '200': { description: 'studentId, level (STRONG, SOME, NONE), signalDbm, otherRoom, reportedAt' }
+        '200': { description: 'studentId, level (STRONG, SOME, CLASSMATES, NONE), signalDbm, otherRoom, classmates, reportedAt' }
         '403': { $ref: '#/components/responses/Error' }
     post:
       tags: [attendance]
@@ -679,6 +679,16 @@ paths:
       responses:
         '204': { description: 'Received. The answer never says what the evidence was worth.' }
         '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/sessions/{id}/proximity/code:
+    post:
+      tags: [attendance]
+      summary: The code a student's phone broadcasts after its scan, for classmates' phones to hear
+      description: Same conditions as the report. Random, valid for this session only, at most 2.5 minutes.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '201': { description: 'code (12 bytes, base64url), broadcastMs' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
   /api/attendance/sessions/{id}/records:

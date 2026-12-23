@@ -10,10 +10,11 @@ export class ProximityRoutes {
     const router = Router();
     const student = authGuard.requireRole(UserRole.STUDENT);
     const professor = authGuard.requireRole(UserRole.PROFESSOR);
-    const reportLimit = createRateLimiter({ windowMs: 60 * 1000, limit: 10, key: (req) => req.user.id });
+    const perStudent = () => createRateLimiter({ windowMs: 60 * 1000, limit: 10, key: (req) => req.user.id });
 
     router.get('/sessions/:id/proximity', professor, controller.evidence);
-    router.post('/sessions/:id/proximity', student, reportLimit, validateBody(ProximitySchemas.report), controller.report);
+    router.post('/sessions/:id/proximity', student, perStudent(), validateBody(ProximitySchemas.report), controller.report);
+    router.post('/sessions/:id/proximity/code', student, perStudent(), controller.peerCode);
     return router;
   }
 }

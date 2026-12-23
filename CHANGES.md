@@ -181,7 +181,10 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - The switch "Bluetooth nga laptopi juaj" is on for Standard and Strict. Only the Android app can report; no report never counts against a student.
 - The professor's list shows the evidence under the student's name ("Bluetooth: afër laptopit" or "në rrethinë", with the signal). No evidence shows nothing.
 - **Android app** ([android-app](android-app/README.md)): the website in a native shell that also listens for 6 seconds after an accepted scan. The website itself still scans without it.
-- Classes: `ProximityService`, `ProximityEvidence`, `RoomCodeStore`, `ProximityController`, `ProximityRoutes`, `HelperPairingStore`, `LaptopHelperService`, `LaptopHelperController`, `LaptopHelperRoutes`, `LaptopHelperPanel`, `RoomListenerPlugin`; `room-signal.js`.
+- **Between students** (switch "Bluetooth mes studentëve", on for Standard and Strict, needs the laptop's switch too): after the scan the app also broadcasts its own random code for two minutes. A student who cannot hear the laptop is connected when **two** classmates who are connected heard them, or were heard by them, at most four steps from the laptop. The professor sees "Bluetooth: pranë shokëve të klasës" and the number of classmates.
+- Friends together somewhere else hear only each other, so they are never connected. Again, no connection means no evidence, never absent.
+- Evidence belongs to one scan: when a record is deleted and the student scans again, the old signal is gone.
+- Classes: `ProximityService`, `ProximityEvidence`, `PeerCodeStore`, `ClassmateLinks`, `RoomCodeStore`, `ProximityController`, `ProximityRoutes`, `HelperPairingStore`, `LaptopHelperService`, `LaptopHelperController`, `LaptopHelperRoutes`, `LaptopHelperPanel`, `RoomListenerPlugin`; `room-signal.js`.
 
 ### The professor can correct attendance
 - The live list now shows **every enrolled student**: who scanned (and when), who was marked by hand, and who is still missing.
@@ -353,10 +356,11 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | Face, fingerprint or PIN | no | no | yes |
 | List of unusual scans | hidden | shown | shown |
 | Bluetooth from the professor's laptop | no | yes | yes |
+| Bluetooth between students | no | yes | yes |
 | Floating QR window | yes | yes | yes |
 
 - Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
-- Checks that are not built yet (campus network, Bluetooth between students, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- Checks that are not built yet (campus network, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
 - If the administrator requires location for a course, the professor cannot turn it off.
 - The rules are **copied onto the session when it opens**. A change applies from the next session.
 

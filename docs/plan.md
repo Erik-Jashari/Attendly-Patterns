@@ -192,6 +192,7 @@ In a room of 100 or more, the laptop only has to reach the front rows. The front
 - A student who cannot hear the laptop needs two different classmates who are already linked. One friend is not enough.
 - A chain can be at most four steps long, so it cannot stretch down a corridor.
 - Only codes from the last 30 seconds count, and very weak signals are ignored.
+- Built on 24 December with these rules, except that a phone keeps one code for its two minutes. The single witness for a demo is not built.
 - No link means “no evidence”, never “absent”. iPhones, dead batteries and late arrivals all cause gaps.
 
 **What a simulation shows.** The model is a 20 m by 15 m hall with 120 students, where the rest have no app. The signal ranges are assumptions, so use this as a guide and measure a real room.

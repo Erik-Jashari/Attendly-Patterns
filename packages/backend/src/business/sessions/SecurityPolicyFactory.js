@@ -13,6 +13,7 @@ import { InvalidInputError } from '../../common/errors/domain-errors.js';
  * @property {boolean} floatingWindow
  * @property {boolean} location
  * @property {boolean} bluetoothLaptop the professor's laptop broadcasts a room code
+ * @property {boolean} bluetoothPeers classmates' phones confirm each other; needs bluetoothLaptop
  * @property {boolean} secondCheck
  * @property {'SAVE' | 'LIST'} unusualScans
  */

@@ -35,6 +35,11 @@ export class ProximityController {
     res.status(204).end();
   };
 
+  /** POST /sessions/:id/proximity/code → 201 { code, broadcastMs }: what this student's phone broadcasts */
+  peerCode = async (req, res) => {
+    res.status(201).json(await this.#service.issuePeerCode(req.params.id, this.#authGuard.currentUser(req).id));
+  };
+
   /** GET /sessions/:id/proximity → the evidence, for the professor */
   evidence = async (req, res) => {
     res.json(await this.#service.getEvidence(req.params.id, this.#authGuard.currentUser(req).id));

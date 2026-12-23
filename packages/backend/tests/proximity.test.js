@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { proximityPayload, scanPayload } from '@attendly/shared';
 import express from 'express';
+import { ClassmateLinks } from '../src/business/attendance/ClassmateLinks.js';
 import { ProximityEvidence } from '../src/business/attendance/ProximityEvidence.js';
 import { ProximityService } from '../src/business/attendance/ProximityService.js';
 import { RoomCodeStore } from '../src/business/attendance/RoomCodeStore.js';
@@ -26,11 +27,11 @@ function newPhone() {
   };
 }
 
-function setup({ bluetoothLaptop = true, secondCheck = false } = {}) {
+function setup({ bluetoothLaptop = true, bluetoothPeers = true, secondCheck = false } = {}) {
   const clock = { now: new Date(START) };
   const now = () => clock.now;
   const session = (id, professorId) => ({
-    id, professorId, status: 'OPEN', security: { bluetoothLaptop }, isSecondCheckRunning: () => secondCheck,
+    id, professorId, status: 'OPEN', security: { bluetoothLaptop, bluetoothPeers }, isSecondCheckRunning: () => secondCheck,
   });
   const all = { c1: session('c1', 'p1'), c2: session('c2', 'p2') };
   const sessions = {
@@ -51,6 +52,7 @@ function setup({ bluetoothLaptop = true, secondCheck = false } = {}) {
     async findBySessionAndStudent(sessionId, studentId) {
       return this.records.find((r) => r.sessionId === sessionId && r.studentId === studentId) ?? null;
     },
+    async findBySession(sessionId) { return this.records.filter((r) => r.sessionId === sessionId); },
     async addRiskForReview(id, reason, points) {
       const found = this.records.find((r) => r.id === id);
       if (!['PENDING', null].includes(found.reviewStatus) || found.riskReasons.includes(reason)) return false;
@@ -190,6 +192,95 @@ test('a scan the professor already confirmed stays confirmed', async () => {
   assert.equal(s.record.reviewStatus, 'CONFIRMED');
 });
 
+// ---------- classmates ----------
+
+/** Students s1…sN who have all just scanned in c1, each with their own phone. */
+function classOf(size, options) {
+  const s = setup(options);
+  const phones = new Map([['s1', s.phone]]);
+  for (let n = 2; n <= size; n += 1) {
+    phones.set(`s${n}`, newPhone());
+    s.repository.records.push({ ...s.record, id: `r${n}`, studentId: `s${n}`, riskReasons: [] });
+  }
+  s.repository.findDeviceByStudent = async (id) => ({ studentId: id, deviceHash: phones.get(id).hash });
+  const report = (studentId, readings) => {
+    const { challenge } = s.challenges.issue(studentId);
+    const phone = phones.get(studentId);
+    const signature = phone.sign(proximityPayload({ challenge, sessionId: 'c1', readings }));
+    return s.service.report('c1', studentId, { challenge, publicKey: phone.publicKey, signature, readings });
+  };
+  const codeOf = async (studentId) => (await s.service.issuePeerCode('c1', studentId)).code;
+  const levels = async () =>
+    Object.fromEntries((await s.service.getEvidence('c1', 'p1')).map((e) => [e.studentId, e.classmates || e.level]));
+  return { ...s, report, codeOf, levels };
+}
+
+test('chain: two connected classmates are needed, at most four steps from the laptop', () => {
+  const links = new ClassmateLinks();
+  // Rows of two; everybody hears both students of the row in front.
+  for (let row = 2; row <= 5; row += 1) {
+    for (const a of ['a', 'b']) for (const b of ['a', 'b']) links.add(`${a}${row}`, `${b}${row - 1}`);
+  }
+  links.add('single', 'a1');
+  const connected = links.connected(['a1', 'b1']);
+  assert.deepEqual([...connected.keys()].sort(), ['a2', 'a3', 'a4', 'b2', 'b3', 'b4']);
+  assert.equal(connected.get('a2'), 2);
+  assert.equal(links.connected([]).size, 0); // a group of friends elsewhere hears only itself
+});
+
+test('classmates: the back row is connected through two students near the laptop, whoever listened', async () => {
+  const s = classOf(4);
+  const room = s.roomCodes.current('c1').code;
+  const back = await s.codeOf('s3'); // scanned first, heard nothing
+  await s.report('s1', [...heard(room, -60, -60), ...heard(back, -80, -80)]);
+  assert.deepEqual(await s.levels(), { s1: 'STRONG' }); // one witness is not enough
+  const front = await s.codeOf('s2');
+  await s.report('s2', heard(room, -70, -70));
+  await s.report('s3', heard(front, -80, -80));
+  await s.report('s4', heard(front, -80, -80));
+  assert.deepEqual(await s.levels(), { s1: 'STRONG', s2: 'STRONG', s3: 2, s4: 'NONE' });
+});
+
+test('classmates: weak, single, own, old and other sessions\' codes connect nobody', async () => {
+  const s = classOf(3);
+  const room = s.roomCodes.current('c1').code;
+  const codes = [await s.codeOf('s1'), await s.codeOf('s2')];
+  const own = await s.codeOf('s3');
+  await s.report('s1', heard(room, -60, -60));
+  await s.report('s2', heard(room, -60, -60));
+  await s.report('s3', [...heard(codes[0], -86, -86), ...heard(codes[1], -50), ...heard(own, -40, -40)]);
+  assert.equal((await s.levels()).s3, 'NONE');
+
+  s.repository.records.push({ ...s.record, id: 'x', sessionId: 'c2', studentId: 's1' });
+  const { code: elsewhere } = await s.service.issuePeerCode('c2', 's1');
+  await s.report('s3', [...heard(elsewhere, -50, -50), ...heard(codes[1], -50, -50)]);
+  assert.equal((await s.levels()).s3, 'NONE');
+
+  s.all.c1.isSecondCheckRunning = () => true;
+  s.wait(150_001);
+  await s.report('s3', codes.flatMap((code) => heard(code, -50, -50)));
+  assert.equal((await s.levels()).s3, 'NONE');
+});
+
+test('classmates: a code needs the switch and the student\'s own fresh scan', async () => {
+  await assert.rejects(setup({ bluetoothPeers: false }).service.issuePeerCode('c1', 's1'), { code: 'INVALID_STATE' });
+  await assert.rejects(setup({ bluetoothLaptop: false }).service.issuePeerCode('c1', 's1'), { code: 'INVALID_STATE' });
+  const s = setup();
+  await assert.rejects(s.service.issuePeerCode('c1', 's2'), { code: 'INVALID_STATE' });
+  s.wait(120_001);
+  await assert.rejects(s.service.issuePeerCode('c1', 's1'), { code: 'INVALID_STATE' });
+});
+
+test('evidence belongs to one scan: a new record of the student starts from nothing', async () => {
+  const s = setup();
+  const { code } = s.roomCodes.current('c1');
+  await send(s, heard(code, -50, -50));
+  s.record.id = 'r1-again';
+  assert.deepEqual(await s.service.getEvidence('c1', 'p1'), []);
+  await send(s, heard(code, -84, -84));
+  assert.equal((await s.service.getEvidence('c1', 'p1'))[0].signalDbm, -84);
+});
+
 // ---------- the separate request ----------
 
 test('a report cannot be changed, replayed or sent by another phone', async () => {
@@ -274,7 +365,12 @@ test('proximity over HTTP: roles, shapes, and the student learns nothing from th
     assert.equal(res.status, 204);
     assert.equal(await res.text(), '');
 
+    const mine = await call('proximity/code', {});
+    assert.equal(mine.status, 201);
+    assert.match((await mine.json()).code, /^[\w-]{16}$/);
+
     user = { id: 'p1', role: 'PROFESSOR' };
+    assert.equal((await call('proximity/code', {})).status, 403);
     const [row] = await (await call('proximity')).json();
     assert.equal(row.level, 'STRONG');
   } finally {

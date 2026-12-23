@@ -56,10 +56,14 @@ export const RiskReasonLabels = Object.freeze({
   BLUETOOTH_OTHER_ROOM: 'Bluetooth: më afër laptopit të një klase tjetër',
 });
 
-/** How near the professor's laptop a phone was, by Bluetooth. NONE = no evidence, never "absent". */
+/**
+ * How near the professor's laptop a phone was, by Bluetooth. CLASSMATES = it did not hear the laptop, but is
+ * connected to it through classmates' phones. NONE = no evidence, never "absent".
+ */
 export const ProximityLevel = Object.freeze({
   STRONG: 'STRONG',
   SOME: 'SOME',
+  CLASSMATES: 'CLASSMATES',
   NONE: 'NONE',
 });
 
@@ -67,6 +71,7 @@ export const ProximityLevel = Object.freeze({
 export const ProximityLevelLabels = Object.freeze({
   STRONG: 'Bluetooth: afër laptopit',
   SOME: 'Bluetooth: në rrethinë',
+  CLASSMATES: 'Bluetooth: pranë shokëve të klasës',
 });
 
 /** Scans may not come from further than this (meters) when the phone's GPS is less accurate. */

@@ -51,7 +51,8 @@ export function getHelperStatus(sessionId) {
 
 /**
  * Bluetooth evidence, only for students whose phone reported.
- * @returns {Promise<Array<{studentId: string, level: 'STRONG' | 'SOME' | 'NONE', signalDbm: number | null}>>}
+ * @returns {Promise<Array<{studentId: string, level: 'STRONG' | 'SOME' | 'CLASSMATES' | 'NONE',
+ *   signalDbm: number | null, classmates: number}>>}
  */
 export function getProximity(sessionId) {
   return request(sessionUrl(sessionId, '/proximity'));
@@ -109,6 +110,11 @@ export async function confirmPasskey(body) {
 export function sendScan(token, { challenge, publicKey, signature, verification, location }) {
   const body = { token, challenge, location, publicKey, signature, verification };
   return request('/api/attendance/scan', json('POST', body), 'Skanimi dështoi.');
+}
+
+/** What this student's phone broadcasts after a scan. @returns {Promise<{code: string, broadcastMs: number}>} */
+export function getPeerCode(sessionId) {
+  return request(sessionUrl(sessionId, '/proximity/code'), json('POST', {}));
 }
 
 /** The Bluetooth codes the app heard after a scan (the server answers with nothing). */
