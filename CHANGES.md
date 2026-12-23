@@ -127,6 +127,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 ### Location check (geofence)
 - For a course with **"require location"** on, the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy, of which **at most 25 m** counts. The phone reports its own accuracy, so it could simply claim a large error.
 - A scan that only fits with a larger error (up to 100 m) is accepted but **needs review**. Further away it is refused and flagged.
+- The page gets the location **before** it opens the camera and keeps it up to date, so a scan is sent the moment the code is read.
 - A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
 - If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
 - Class: `GeofenceRule` (haversine distance).
@@ -388,7 +389,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
 
 - Pending Microsoft/Google logins are kept in the server's memory, so this assumes **one backend instance**.
 - If `QR_SIGNING_SECRET` is empty, a new key is made at every start. That only means the projector shows a new code after a restart.
-- The code students can type by hand is now 45 characters long (it includes the signature). Scanning is unaffected.
+- Students can only scan with the camera: the box for typing the code was removed, because a code is easy to forward as text. When a camera does not work, the professor marks the student by hand.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
 - A student who changes phone must ask the admin to reset the device before scanning again.

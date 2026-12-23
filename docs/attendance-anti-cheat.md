@@ -13,7 +13,7 @@ A scan is now signed by the phone, works only once, and gets a risk score. The r
 
 ## How a scan works
 
-1. The page reads the location and asks the server for a one-time challenge (`POST /api/attendance/challenge`, valid for 30 s, for that student only).
+1. The page gets the location, then opens the camera and keeps the location up to date. When it has read the QR code it asks the server for a one-time challenge (`POST /api/attendance/challenge`, valid for 30 s, for that student only).
 2. The browser signs the challenge, the QR token and the location with its own key.
 3. The server runs the rules in this order. The first broken rule refuses the scan; the others add risk points.
 
@@ -34,6 +34,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 - **Signing key** (`scan-key.js`, `ScanKey.js`): an ECDSA P-256 key pair in the browser's IndexedDB. The private key cannot be exported. The SHA-256 of the public key identifies the phone (`Device.deviceHash`). It replaces the plain id in localStorage, which could be copied.
 - **One-time challenge** (`ScanChallengeStore.js`): a captured request cannot be sent again.
+- **Camera only:** the box for typing the code is gone, because a code is easy to forward as text. If a camera does not work, the professor marks the student by hand.
 - **GPS cap:** the phone reports its own error, so only 25 m of it counts. 140 m from a 50 m room with a claimed error of 100 m now needs review; before, it was present.
 - **Late registration:** the 14 days start at the semester start or the student's enrollment, whichever is later. A reset phone follows the same rule.
 - **Review:** the professor sees **"Për shqyrtim"** in the live list, during and after the session. Confirm keeps the status. Reject needs a note, marks the student absent and forgets the phone if that scan registered it. Both are in the audit log.
@@ -47,7 +48,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 ## What was tested
 
-- 248 backend and 4 frontend tests; CI runs both.
+- 248 backend and 8 frontend tests; CI runs both.
 - The real app and pages in headless Edge: scan, review and rejection on PostgreSQL 18; the GPS cap (faked location) and late registration on a temporary database.
 - By hand: a second student in the same browser was refused as `DEVICE_SHARED`.
 - **Not confirmed yet:** the camera on a real iPhone and Android, and a full class scanning at once.

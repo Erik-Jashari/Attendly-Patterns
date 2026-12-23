@@ -19,17 +19,32 @@ export async function signScan(scan) {
 }
 
 /**
- * The phone's position, or null if the student refuses, the browser cannot tell, or it takes too long.
- * The server decides whether the course needs it.
- * @returns {Promise<{latitude: number, longitude: number, accuracy: number} | null>}
+ * Follows the phone's position while the student prepares and scans, so that sending a scan never
+ * waits for the GPS (the QR code expires) and uses the newest position, not the first one.
+ * @param {{timeoutMs?: number, geolocation?: Geolocation}} [options]
+ * @returns {{ready: Promise<void>, latest: () => {latitude: number, longitude: number, accuracy: number} | null, stop: () => void}}
+ *   `ready` resolves with the first position, when the student refuses, or after the timeout. `latest()` is
+ *   null as long as there is no position; the server decides whether the course needs one.
  */
-export function getLocation({ timeoutMs = 10_000 } = {}) {
-  if (!navigator.geolocation) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30_000 },
+export function watchLocation({ timeoutMs = 10_000, geolocation = globalThis.navigator?.geolocation } = {}) {
+  if (!geolocation) return { ready: Promise.resolve(), latest: () => null, stop: () => {} };
+  let latest = null;
+  let watchId;
+  let timer;
+  const ready = new Promise((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+    watchId = geolocation.watchPosition(
+      ({ coords }) => {
+        latest = { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy };
+        resolve();
+      },
+      (error) => {
+        // Refused: no position will come. Other errors (no signal yet) may pass, so wait for the timeout.
+        if (error.code === 1) resolve();
+      },
+      { enableHighAccuracy: true, maximumAge: 30_000 },
     );
   });
+  ready.then(() => clearTimeout(timer));
+  return { ready, latest: () => latest, stop: () => geolocation.clearWatch(watchId) };
 }

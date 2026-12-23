@@ -2,25 +2,52 @@ import { ReviewStatus } from '@attendly/shared';
 import { useEffect, useRef, useState } from 'react';
 import { getScanChallenge, sendScan } from './attendance-api.js';
 import { createQrReader } from './qr-reader.js';
-import { getLocation, signScan } from './scan-origin.js';
+import { signScan, watchLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
 export default function ScanPage() {
   const videoRef = useRef(null);
-  const [scanning, setScanning] = useState(false);
+  const locationRef = useRef(null); // the running watchLocation(), null when nothing is open
+  const [step, setStep] = useState('idle'); // idle → locating → camera
   const [message, setMessage] = useState(null);
-  const [manualToken, setManualToken] = useState('');
+
+  const scanning = step === 'camera';
+
+  /** The position comes first: once the camera has read the code, there is no time to wait for the GPS. */
+  async function open() {
+    const watch = watchLocation();
+    locationRef.current = watch;
+    setStep('locating');
+    setMessage({ text: 'Duke marrë vendndodhjen…' });
+    await watch.ready;
+    if (locationRef.current !== watch) return; // stopped in the meantime
+    setMessage(watch.latest() ? null : { text: 'Vendndodhja nuk u gjet. Nëse lënda e kërkon, skanimi do të refuzohet.' });
+    setStep('camera');
+  }
+
+  function stop() {
+    locationRef.current?.stop();
+    locationRef.current = null;
+    setStep('idle');
+  }
+
+  // Leaving the page stops the GPS too.
+  useEffect(
+    () => () => {
+      locationRef.current?.stop();
+      locationRef.current = null;
+    },
+    [],
+  );
 
   async function submit(code) {
-    setScanning(false);
+    const location = locationRef.current?.latest() ?? null;
+    stop();
     const token = code.trim(); // the server trims it too, and the signature must cover the same text
     // The position and this browser's signature go with the scan; the server decides what the course needs.
-    setMessage({ text: 'Duke marrë vendndodhjen…' });
-    const location = await getLocation();
     setMessage({ text: 'Duke dërguar…' });
     try {
-      // Asked for after the location: a slow GPS must not use up its 30 seconds.
       const challenge = await getScanChallenge();
       const signed = await signScan({ challenge, token, location });
       const record = await sendScan(token, { ...signed, challenge, location });
@@ -55,7 +82,7 @@ export default function ScanPage() {
         tick();
       } catch {
         if (stopped) return;
-        setScanning(false);
+        stop();
         setMessage({ ok: false, text: 'Kamera nuk mund të hapet. Lejoni qasjen në kamerë.' });
       }
     }
@@ -68,9 +95,10 @@ export default function ScanPage() {
     };
   }, [scanning]);
 
-  function handleManualSubmit(event) {
-    event.preventDefault();
-    if (manualToken.trim()) submit(manualToken.trim());
+  function toggle() {
+    if (step === 'idle') return open();
+    setMessage(null);
+    stop();
   }
 
   return (
@@ -80,18 +108,10 @@ export default function ScanPage() {
         Skanoni me telefonin tuaj, brenda sallës. Shfletuesi do të kërkojë vendndodhjen: lejojeni.
       </p>
 
-      <button type="button" onClick={() => { setMessage(null); setScanning(!scanning); }}>
-        {scanning ? 'Ndalo' : 'Hap kamerën'}
+      <button type="button" onClick={toggle}>
+        {step === 'idle' ? 'Hap kamerën' : 'Ndalo'}
       </button>
       {scanning && <video ref={videoRef} muted playsInline style={{ width: '100%', maxWidth: 420 }} />}
-
-      <form onSubmit={handleManualSubmit}>
-        <label>
-          Ose shkruani kodin:{' '}
-          <input value={manualToken} onChange={(e) => setManualToken(e.target.value)} />
-        </label>{' '}
-        <button type="submit">Dërgo</button>
-      </form>
 
       {message && (
         <p role="status" style={{ color: message.ok === false ? 'crimson' : undefined }}>
