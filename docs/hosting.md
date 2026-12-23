@@ -1,0 +1,76 @@
+# Hosting Attendly for the demo
+
+The app runs in Docker on Albion's laptop. Tailscale Funnel gives it a public HTTPS address: **https://attendly.tail50e101.ts.net**. Visitors need nothing installed.
+
+Commands are for Git Bash, from the root of the repository. If `tailscale` is not found, use `"/c/Program Files/Tailscale/tailscale.exe"`.
+
+## Rules
+
+- **Never run the seed while the site is public.** It brings back the password from the README and turns off the admin's 2FA. Follow "Reset the demo data".
+- **Do not rename the laptop in Tailscale.** The phones' keys belong to the address, so every phone would need "Rivendos pajisjen".
+- **Do not change `JWT_SECRET`** without `MFA_ENCRYPTION_KEY` set: the admin's 2FA would stop working.
+- The laptop must stay awake, online and logged in, with Docker Desktop running.
+
+## Turn it on and off
+
+```bash
+docker compose up -d --build       # start, or update after a pull
+tailscale funnel --bg 8080         # public; comes back after a restart
+tailscale funnel status
+tailscale funnel --https=443 off   # not public any more
+docker compose stop                # stop the app, keep the data
+```
+
+`docker compose down -v` deletes the database.
+
+## First setup
+
+1. Install Docker Desktop and Tailscale. In the Tailscale admin console turn on MagicDNS and HTTPS. The first `tailscale funnel` command prints a link to allow Funnel.
+2. Create `.env` in the root (ignored by git):
+
+```
+JWT_SECRET=<long random text>
+QR_SIGNING_SECRET=<another long random text>
+PUBLIC_URL=https://attendly.tail50e101.ts.net
+
+# dev-admin = <password>
+# dev-professor = <password>
+# dev-student = <password>
+# dev-student-2 = <password>
+# dev-student-3 = <password>
+```
+
+3. Do "Reset the demo data". The public DNS record can take 10 minutes the first time.
+
+## Reset the demo data
+
+The test session is always for the day the seed runs, so do this on the morning of the demo. It clears the test students' scans and phones.
+
+1. Not public: `tailscale funnel --https=443 off`
+2. `docker compose up -d` and `docker compose exec backend npm run db:seed`
+3. Set the passwords from `.env` again. Every line must end with `ok`:
+
+```bash
+PAIRS=$(sed -n 's/^# \(dev-[a-z0-9-]*\) = \([^ ]*\).*$/\1=\2/p' .env | tr -d '\r' | paste -sd,)
+docker compose exec -T -e PAIRS="$PAIRS" backend node --input-type=module - <<'JS'
+import bcrypt from 'bcryptjs';
+import { Database } from './src/common/database/prisma.client.js';
+const db = Database.getClient();
+for (const pair of process.env.PAIRS.split(',')) {
+  const [id, password] = pair.split('=');
+  await db.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password, 10) } });
+}
+for (const { id, passwordHash } of await db.user.findMany())
+  console.log(id, passwordHash && (await bcrypt.compare('attendly123', passwordHash)) ? 'STILL THE README PASSWORD' : 'ok');
+await Database.disconnect();
+JS
+```
+
+4. Log in as the admin on `http://localhost:8080` and set up 2FA.
+5. Public again: `tailscale funnel --bg 8080`
+
+## Limits
+
+- Funnel is in beta and has bandwidth limits that cannot be changed.
+- Bots find a new HTTPS address within minutes. Requests for pages like `/info.php` in the nginx log are normal: they get the app's start page.
+- One backend instance: live events, scan challenges and rate limits are in memory, so a restart clears them.
