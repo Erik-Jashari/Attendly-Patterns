@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto';
 import {
   AttendanceMethod,
   AttendanceStatus,
   MANUAL_STATUSES,
+  ReviewStatus,
   ScanRejectReason,
   SessionEventType,
+  scanPayload,
   sessionTopic,
 } from '@attendly/shared';
 import {
@@ -16,6 +17,7 @@ import {
 import { AuditAction } from '../audit/AuditAction.js';
 import { IAttendanceService } from './IAttendanceService.js';
 import { ScanContext } from './ScanContext.js';
+import { ScanKey } from './ScanKey.js';
 import { ScanRejectedError } from './ScanRejectedError.js';
 
 const NOTE_MIN = 3;
@@ -34,6 +36,7 @@ export class AttendanceService extends IAttendanceService {
   #repository;
   #sessions;
   #validator;
+  #challenges;
   #audit;
   #events;
   #now;
@@ -45,34 +48,55 @@ export class AttendanceService extends IAttendanceService {
    * @param {import('../../data/attendance/AttendanceRepository.js').AttendanceRepository} deps.repository
    * @param {import('../sessions/ISessionsService.js').ISessionsService} deps.sessions
    * @param {import('./ScanValidator.js').ScanValidator} deps.validator
+   * @param {import('./ScanChallengeStore.js').ScanChallengeStore} deps.challenges shared with the ChallengeRule
    * @param {import('../audit/AuditService.js').AuditService} [deps.audit]
    * @param {{ publish(topic: string, type: string, data: object): unknown } | null} [deps.events]
    *   publisher of live events for the professor's page (EventHub in app.js)
    * @param {() => Date} [deps.now]
    */
-  constructor({ repository, sessions, validator, audit = null, events = null, now = () => new Date() }) {
+  constructor({ repository, sessions, validator, challenges, audit = null, events = null, now = () => new Date() }) {
     super();
     this.#repository = repository;
     this.#sessions = sessions;
     this.#validator = validator;
+    this.#challenges = challenges;
     this.#audit = audit;
     this.#events = events;
     this.#now = now;
   }
 
+  issueChallenge(studentId) {
+    return this.#challenges.issue(studentId);
+  }
+
   /**
    * Pre: the QR token is valid and its session open; every ScanRule passes.
-   * Post: one PRESENT/LATE record for (session, student). Whatever the outcome, the attempt is
+   * Post: one PRESENT/LATE record for (session, student), waiting for the professor's review when the
+   * rules' risk points reach the threshold. Whatever the outcome, the attempt is
    * written to the scan log (with location, device and IP), so the professor can see cheating.
    */
-  async scan(tokenValue, studentId, { location = null, deviceId = null, ip = null } = {}) {
-    const deviceHash = deviceId ? AttendanceService.hashDevice(deviceId) : null;
+  async scan(tokenValue, studentId, { location = null, publicKey = null, signature = null, challenge = null, ip = null } = {}) {
+    const deviceHash = ScanKey.parse(publicKey)?.fingerprint ?? null;
     const attempt = { studentId, sessionId: null, location, deviceHash, ip };
     try {
       const session = await this.#sessionForToken(tokenValue);
       attempt.sessionId = session.id;
       const scannedAt = this.#now();
-      await this.#validator.validate(new ScanContext({ studentId, session, scannedAt, location, deviceHash, ip }));
+      const payload = scanPayload({ challenge, token: tokenValue, location });
+      const risk = await this.#validator.validate(
+        new ScanContext({
+          studentId,
+          session,
+          scannedAt,
+          location,
+          deviceHash,
+          publicKey,
+          signature,
+          challenge,
+          payload,
+          ip,
+        }),
+      );
 
       const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
       const record = await this.#repository.create({
@@ -81,6 +105,9 @@ export class AttendanceService extends IAttendanceService {
         scannedAt,
         status: scannedAt.getTime() <= lateAfter ? AttendanceStatus.PRESENT : AttendanceStatus.LATE,
         method: AttendanceMethod.QR,
+        reviewStatus: risk.needsReview ? ReviewStatus.PENDING : null,
+        riskScore: risk.points,
+        riskReasons: risk.reasons,
       });
       if (!record) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
       this.#publish(session.id, SessionEventType.ATTENDANCE, { studentId, status: record.status });
@@ -180,7 +207,7 @@ export class AttendanceService extends IAttendanceService {
    * Pre: the actor conducts the record's session, the record is not EXCUSED (that comes from a
    * justification), the new status differs, and the note has 3–300 characters.
    * Post: the record has the new status, method MANUAL, the professor and the note; an audit entry
-   * with the old and the new status.
+   * with the old and the new status. A pending review is settled by it.
    */
   async changeStatus(recordId, status, note, actor) {
     const text = AttendanceService.#checkManual(status, note);
@@ -197,6 +224,9 @@ export class AttendanceService extends IAttendanceService {
       method: AttendanceMethod.MANUAL,
       markedById: actor.id,
       note: text,
+      ...(record.reviewStatus === ReviewStatus.PENDING && {
+        reviewStatus: status === AttendanceStatus.ABSENT ? ReviewStatus.REJECTED : ReviewStatus.CONFIRMED,
+      }),
     });
     if (!updated) throw new InvalidStateError('Regjistrimi ndryshoi ndërkohë. Rifreskoni listën.');
     await this.#record(actor, AuditAction.ATTENDANCE_CHANGED, recordId, {
@@ -211,6 +241,40 @@ export class AttendanceService extends IAttendanceService {
     return updated;
   }
 
+  /**
+   * Pre: the actor conducts the record's session, its review is PENDING, the decision is CONFIRMED or
+   * REJECTED; rejecting needs a note of 3–300 characters.
+   * Post: CONFIRMED keeps the status; REJECTED makes the student ABSENT (MANUAL, with the note).
+   * An audit entry; of two simultaneous decisions only the first counts.
+   */
+  async reviewRecord(recordId, decision, note, actor) {
+    const rejected = decision === ReviewStatus.REJECTED;
+    if (!rejected && decision !== ReviewStatus.CONFIRMED) {
+      throw new InvalidInputError('Vendimi duhet të jetë CONFIRMED ose REJECTED.');
+    }
+    const text = rejected ? AttendanceService.#checkManual(AttendanceStatus.ABSENT, note) : null;
+    const record = await this.getRecord(recordId);
+    const { sessionId, studentId, status: from } = record;
+    const session = await this.#ownSession(sessionId, actor.id);
+
+    const change = rejected
+      ? { status: AttendanceStatus.ABSENT, method: AttendanceMethod.MANUAL, markedById: actor.id, note: text }
+      : {};
+    const updated = await this.#repository.settleReview(recordId, { reviewStatus: decision, ...change });
+    if (!updated) throw new InvalidStateError('Ky skanim nuk është në pritje të shqyrtimit.');
+    await this.#record(actor, AuditAction.ATTENDANCE_REVIEWED, recordId, {
+      sessionId,
+      studentId,
+      decision,
+      riskScore: record.riskScore,
+      riskReasons: record.riskReasons,
+      ...(rejected && { from, to: updated.status, note: text }),
+    });
+    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status: updated.status });
+    if (rejected) await this.#absencesRecorded(session, [studentId]);
+    return updated;
+  }
+
   resetDevice(studentId) {
     return this.#repository.deleteDevice(studentId);
   }
@@ -221,15 +285,6 @@ export class AttendanceService extends IAttendanceService {
     }
     // Registering the same listener twice must not notify it twice.
     if (!this.#absenceListeners.includes(listener)) this.#absenceListeners.push(listener);
-  }
-
-  /**
-   * The browser sends a random id it keeps in localStorage; only its SHA-256 is stored, so the
-   * database never holds the value a browser could replay.
-   * @param {string} deviceId
-   */
-  static hashDevice(deviceId) {
-    return createHash('sha256').update(deviceId).digest('hex');
   }
 
   // ---------- helpers ----------

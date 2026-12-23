@@ -25,8 +25,43 @@ export const AttendanceMethod = Object.freeze({
   SYSTEM: 'SYSTEM',
 });
 
+/** @typedef {'PENDING' | 'CONFIRMED' | 'REJECTED'} ReviewStatusValue */
+
+/**
+ * The professor's decision on a scan with a high risk score (null = no review needed).
+ * A PENDING scan counts as present; REJECTED makes the student ABSENT.
+ */
+export const ReviewStatus = Object.freeze({
+  PENDING: 'PENDING',
+  CONFIRMED: 'CONFIRMED',
+  REJECTED: 'REJECTED',
+});
+
+/** Why an accepted scan got risk points. Shown to the professor only, never to the student. */
+export const RiskReason = Object.freeze({
+  NEW_DEVICE: 'NEW_DEVICE',
+  EARLIER_OUT_OF_RANGE: 'EARLIER_OUT_OF_RANGE',
+  EARLIER_DEVICE_CONFLICT: 'EARLIER_DEVICE_CONFLICT',
+});
+
+export const RiskReasonLabels = Object.freeze({
+  NEW_DEVICE: 'Skanimi i parë nga kjo pajisje',
+  EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë sallës',
+  EARLIER_DEVICE_CONFLICT: 'Më parë u provua nga një pajisje tjetër ose e huaj',
+});
+
 /** Scans may not come from further than this (meters) when the phone's GPS is less accurate. */
 export const MAX_LOCATION_ACCURACY_METERS = 100;
+
+/**
+ * The text a phone signs for one scan. Browser and server both build it here, so they cannot differ.
+ * @param {{challenge?: string | null, token: string, location?: {latitude: number, longitude: number, accuracy: number} | null}} scan
+ * @returns {string}
+ */
+export function scanPayload({ challenge = null, token, location }) {
+  const position = location ? [location.latitude, location.longitude, location.accuracy] : null;
+  return JSON.stringify(['attendly-scan-v1', challenge, token, position]);
+}
 
 export const ScanRejectReason = Object.freeze({
   INVALID_TOKEN: 'INVALID_TOKEN',
@@ -37,6 +72,8 @@ export const ScanRejectReason = Object.freeze({
   LOCATION_INACCURATE: 'LOCATION_INACCURATE',
   OUT_OF_RANGE: 'OUT_OF_RANGE',
   DEVICE_REQUIRED: 'DEVICE_REQUIRED',
+  SIGNATURE_INVALID: 'SIGNATURE_INVALID',
+  CHALLENGE_INVALID: 'CHALLENGE_INVALID',
   DEVICE_MISMATCH: 'DEVICE_MISMATCH',
   DEVICE_SHARED: 'DEVICE_SHARED',
 });
@@ -52,6 +89,8 @@ export const ScanRejectMessages = Object.freeze({
     'Vendndodhja juaj nuk është mjaft e saktë. Ndizni GPS-in ose afrohuni te dritarja dhe provoni përsëri.',
   OUT_OF_RANGE: 'Nuk jeni brenda sallës së seancës.',
   DEVICE_REQUIRED: 'Pajisja nuk u identifikua. Rifreskoni faqen dhe provoni përsëri.',
+  SIGNATURE_INVALID: 'Skanimi nuk u verifikua. Rifreskoni faqen dhe provoni përsëri.',
+  CHALLENGE_INVALID: 'Skanimi zgjati shumë ose është dërguar tashmë. Skanoni përsëri.',
   DEVICE_MISMATCH:
     'Llogaria juaj është e lidhur me një pajisje tjetër. Kërkojini administratorit ta rivendosë pajisjen.',
   DEVICE_SHARED: 'Kjo pajisje është e regjistruar për një student tjetër.',
@@ -67,6 +106,8 @@ export const ScanRejectLabels = Object.freeze({
   LOCATION_INACCURATE: 'Vendndodhje e pasaktë',
   OUT_OF_RANGE: 'Jashtë sallës',
   DEVICE_REQUIRED: 'Pa pajisje',
+  SIGNATURE_INVALID: 'Nënshkrim i pavlefshëm',
+  CHALLENGE_INVALID: 'Skanim i skaduar ose i përsëritur',
   DEVICE_MISMATCH: 'Pajisje tjetër',
   DEVICE_SHARED: 'Pajisje e një studenti tjetër',
 });

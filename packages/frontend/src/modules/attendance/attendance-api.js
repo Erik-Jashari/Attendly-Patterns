@@ -54,13 +54,22 @@ export function changeRecord(recordId, status, note) {
   return request(`/api/attendance/records/${encodeURIComponent(recordId)}`, json('PATCH', { status, note }), 'Ndryshimi dështoi.');
 }
 
+/** The professor's decision on a scan that waits for review. @param {'CONFIRMED' | 'REJECTED'} decision (REJECTED needs a note) */
+export function reviewRecord(recordId, decision, note) {
+  return request(`/api/attendance/records/${encodeURIComponent(recordId)}/review`, json('POST', { decision, note }), 'Shqyrtimi dështoi.');
+}
+
+/** A one-time value that the next scan must sign; valid for 30 seconds. @returns {Promise<string>} */
+export async function getScanChallenge() {
+  return (await request('/api/attendance/challenge', { method: 'POST' }, 'Skanimi dështoi.')).challenge;
+}
+
 /**
  * @param {string} token the QR value
- * @param {{deviceId: string | null, location: {latitude: number, longitude: number, accuracy: number} | null}} origin
- * @returns {Promise<{status: 'PRESENT' | 'LATE'}>} rejects with a message in Albanian (and `reason`)
+ * @param {{challenge: string, publicKey?: string, signature?: string, location: {latitude: number, longitude: number, accuracy: number} | null}} origin
+ * @returns {Promise<{status: 'PRESENT' | 'LATE', reviewStatus: 'PENDING' | null}>} rejects with a message in Albanian (and `reason`)
  */
-export function sendScan(token, { deviceId, location }) {
-  const body = { token, location };
-  if (deviceId) body.deviceId = deviceId;
+export function sendScan(token, { challenge, publicKey, signature, location }) {
+  const body = { token, challenge, location, publicKey, signature };
   return request('/api/attendance/scan', json('POST', body), 'Skanimi dështoi.');
 }

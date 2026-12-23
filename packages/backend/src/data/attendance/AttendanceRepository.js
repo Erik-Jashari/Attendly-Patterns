@@ -12,10 +12,32 @@ export class AttendanceRepository {
   // ---------- records ----------
 
   /** @returns the new record, or null if this student already has one for the session */
-  async create({ sessionId, studentId, scannedAt, status, method = 'QR', markedById = null, note = null }) {
+  async create({
+    sessionId,
+    studentId,
+    scannedAt,
+    status,
+    method = 'QR',
+    markedById = null,
+    note = null,
+    reviewStatus = null,
+    riskScore = 0,
+    riskReasons = [],
+  }) {
     try {
       return await this.#db.attendanceRecord.create({
-        data: { sessionId, studentId, scannedAt, status, method, markedById, note },
+        data: {
+          sessionId,
+          studentId,
+          scannedAt,
+          status,
+          method,
+          markedById,
+          note,
+          reviewStatus,
+          riskScore,
+          riskReasons: [...riskReasons],
+        },
       });
     } catch (err) {
       if (err.code === 'P2002') return null; // unique (sessionId, studentId): concurrent scan
@@ -140,10 +162,22 @@ export class AttendanceRepository {
    * Atomic manual change (compare-and-set on the status).
    * @returns the updated record, or null if its status changed in the meantime
    */
-  async updateManual(id, fromStatus, { status, method, markedById, note }) {
+  async updateManual(id, fromStatus, { status, method, markedById, note, reviewStatus }) {
     const { count } = await this.#db.attendanceRecord.updateMany({
       where: { id, status: fromStatus },
-      data: { status, method, markedById, note },
+      data: { status, method, markedById, note, reviewStatus }, // undefined reviewStatus = unchanged
+    });
+    return count === 1 ? this.findById(id) : null;
+  }
+
+  /**
+   * Atomic review decision (compare-and-set on PENDING), with the other fields it changes.
+   * @returns the updated record, or null if it is not waiting for review
+   */
+  async settleReview(id, { reviewStatus, status, method, markedById, note }) {
+    const { count } = await this.#db.attendanceRecord.updateMany({
+      where: { id, reviewStatus: 'PENDING' },
+      data: { reviewStatus, status, method, markedById, note },
     });
     return count === 1 ? this.findById(id) : null;
   }
@@ -182,6 +216,16 @@ export class AttendanceRepository {
 
   logAttempt(data) {
     return this.#db.scanAttempt.create({ data });
+  }
+
+  /** The reasons of the student's flagged attempts in the session, each once. @returns {Promise<string[]>} */
+  async findFlaggedReasons(sessionId, studentId) {
+    const attempts = await this.#db.scanAttempt.findMany({
+      where: { sessionId, studentId, flagged: true },
+      select: { reason: true },
+      distinct: ['reason'],
+    });
+    return attempts.map((attempt) => attempt.reason);
   }
 
   /** Flagged attempts of a session with the student's name, newest first (at most 200). */

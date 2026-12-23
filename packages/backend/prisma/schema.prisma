@@ -304,6 +304,13 @@ enum AttendanceMethod {
   SYSTEM
 }
 
+// The professor's decision on a scan whose risk score was high. Empty: the scan needed no review.
+enum ReviewStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
 model AttendanceRecord {
   id         String           @id @default(uuid())
   sessionId  String
@@ -313,6 +320,11 @@ model AttendanceRecord {
   method     AttendanceMethod @default(QR)
   markedById String? // the professor who set the status by hand
   note       String? // required for a manual mark or change: why
+
+  // Risk score of the scan. The status stays PRESENT or LATE while the review is pending.
+  reviewStatus ReviewStatus?
+  riskScore    Int           @default(0)
+  riskReasons  String[]      @default([])
 
   session  ClassSession @relation(fields: [sessionId], references: [id])
   student  User         @relation("StudentRecords", fields: [studentId], references: [id])

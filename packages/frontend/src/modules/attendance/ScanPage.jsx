@@ -1,7 +1,8 @@
+import { ReviewStatus } from '@attendly/shared';
 import { useEffect, useRef, useState } from 'react';
-import { sendScan } from './attendance-api.js';
+import { getScanChallenge, sendScan } from './attendance-api.js';
 import { createQrReader } from './qr-reader.js';
-import { getDeviceId, getLocation } from './scan-origin.js';
+import { getLocation, signScan } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
@@ -11,15 +12,20 @@ export default function ScanPage() {
   const [message, setMessage] = useState(null);
   const [manualToken, setManualToken] = useState('');
 
-  async function submit(token) {
+  async function submit(code) {
     setScanning(false);
-    // The position and this browser's device id go with the scan; the server decides what the course needs.
+    const token = code.trim(); // the server trims it too, and the signature must cover the same text
+    // The position and this browser's signature go with the scan; the server decides what the course needs.
     setMessage({ text: 'Duke marrë vendndodhjen…' });
     const location = await getLocation();
     setMessage({ text: 'Duke dërguar…' });
     try {
-      const record = await sendScan(token, { deviceId: getDeviceId(), location });
-      setMessage({ ok: true, text: STATUS_TEXT[record.status] });
+      // Asked for after the location: a slow GPS must not use up its 30 seconds.
+      const challenge = await getScanChallenge();
+      const signed = await signScan({ challenge, token, location });
+      const record = await sendScan(token, { ...signed, challenge, location });
+      const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
+      setMessage({ ok: true, text: STATUS_TEXT[record.status] + review });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
     }

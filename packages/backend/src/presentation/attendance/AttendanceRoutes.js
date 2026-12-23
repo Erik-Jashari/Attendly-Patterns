@@ -11,7 +11,9 @@ export class AttendanceRoutes {
     const professor = authGuard.requireRole(UserRole.PROFESSOR);
     // Per student, not per IP: a whole classroom shares the university Wi-Fi's IP.
     const scanLimit = createRateLimiter({ windowMs: 60 * 1000, limit: 20, key: (req) => req.user.id });
+    const challengeLimit = createRateLimiter({ windowMs: 60 * 1000, limit: 20, key: (req) => req.user.id });
 
+    router.post('/challenge', student, challengeLimit, controller.challenge);
     router.post('/scan', student, scanLimit, validateBody(AttendanceSchemas.scan), controller.scan);
     router.get('/me', student, controller.myAttendance);
     router.get('/sessions/:id', professor, controller.sessionRecords);
@@ -19,6 +21,7 @@ export class AttendanceRoutes {
     router.get('/sessions/:id/flagged', professor, controller.flagged);
     router.post('/sessions/:id/records', professor, validateBody(AttendanceSchemas.mark), controller.mark);
     router.patch('/records/:id', professor, validateBody(AttendanceSchemas.change), controller.change);
+    router.post('/records/:id/review', professor, validateBody(AttendanceSchemas.review), controller.review);
     return router;
   }
 }

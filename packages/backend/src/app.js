@@ -6,6 +6,7 @@ import { CourseAdminService } from './business/admin/CourseAdminService.js';
 import { UserAdminService } from './business/admin/UserAdminService.js';
 import { ActiveStudentRule } from './business/attendance/ActiveStudentRule.js';
 import { AttendanceService } from './business/attendance/AttendanceService.js';
+import { ChallengeRule } from './business/attendance/ChallengeRule.js';
 import { AuditService } from './business/audit/AuditService.js';
 import { AuthService } from './business/auth/AuthService.js';
 import { ExternalLoginService } from './business/auth/ExternalLoginService.js';
@@ -14,9 +15,12 @@ import { TokenService } from './business/auth/TokenService.js';
 import { TotpService } from './business/auth/TotpService.js';
 import { DeviceBindingRule } from './business/attendance/DeviceBindingRule.js';
 import { DuplicateScanRule } from './business/attendance/DuplicateScanRule.js';
+import { EarlierAttemptsRule } from './business/attendance/EarlierAttemptsRule.js';
 import { EnrollmentRule } from './business/attendance/EnrollmentRule.js';
 import { GeofenceRule } from './business/attendance/GeofenceRule.js';
+import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
+import { SignatureRule } from './business/attendance/SignatureRule.js';
 import { AbsenceLimitWarner } from './business/reports/AbsenceLimitWarner.js';
 import { CsvReportExporter } from './business/reports/CsvReportExporter.js';
 import { PdfReportExporter } from './business/reports/PdfReportExporter.js';
@@ -126,15 +130,20 @@ export function createApp() {
   });
 
   const attendanceRepository = new AttendanceRepository();
+  const scanChallenges = new ScanChallengeStore(); // issued by the service, used up by ChallengeRule
   const attendanceService = new AttendanceService({
     repository: attendanceRepository,
     sessions: sessionsService,
+    challenges: scanChallenges,
     // The scan checks (Strategy), in order; the first that fails refuses the scan. A new check is one
     // more line here. DeviceBindingRule is last: only a scan that passed everything registers a device.
     validator: new ScanValidator([
       new ActiveStudentRule(attendanceRepository),
       new EnrollmentRule(attendanceRepository),
       new DuplicateScanRule(attendanceRepository),
+      new SignatureRule(),
+      new ChallengeRule(scanChallenges),
+      new EarlierAttemptsRule(attendanceRepository),
       new GeofenceRule(attendanceRepository),
       new DeviceBindingRule(attendanceRepository),
     ]),

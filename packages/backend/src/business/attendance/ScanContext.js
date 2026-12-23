@@ -14,15 +14,34 @@ export class ScanContext {
    *   (position + radius) and lateAfterMinutes
    * @param {Date} data.scannedAt
    * @param {ScanLocation | null} [data.location] null when the student did not share it
-   * @param {string | null} [data.deviceHash] hash of the browser's persistent device id
+   * @param {string | null} [data.deviceHash] fingerprint of the phone's public key (see SignatureRule)
+   * @param {string | null} [data.publicKey] the phone's key, as sent
+   * @param {string | null} [data.signature] as sent
+   * @param {string | null} [data.challenge] the server's one-time value, as sent back (see ChallengeRule)
+   * @param {string} [data.payload] the text the signature must cover
    * @param {string | null} [data.ip]
    */
-  constructor({ studentId, session, scannedAt, location = null, deviceHash = null, ip = null }) {
+  constructor({
+    studentId,
+    session,
+    scannedAt,
+    location = null,
+    deviceHash = null,
+    publicKey = null,
+    signature = null,
+    challenge = null,
+    payload = '',
+    ip = null,
+  }) {
     this.studentId = studentId;
     this.session = session;
     this.scannedAt = scannedAt;
     this.location = location ? Object.freeze({ ...location }) : null;
     this.deviceHash = deviceHash;
+    this.publicKey = publicKey;
+    this.signature = signature;
+    this.challenge = challenge;
+    this.payload = payload;
     this.ip = ip;
     Object.freeze(this);
   }

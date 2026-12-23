@@ -1,12 +1,26 @@
+/* global fetch */
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { test } from 'node:test';
+import { scanPayload } from '@attendly/shared';
+import express from 'express';
+import { errorHandler } from '../src/common/http/error-handler.js';
 import { ActiveStudentRule } from '../src/business/attendance/ActiveStudentRule.js';
 import { AttendanceService } from '../src/business/attendance/AttendanceService.js';
+import { ChallengeRule } from '../src/business/attendance/ChallengeRule.js';
 import { DeviceBindingRule } from '../src/business/attendance/DeviceBindingRule.js';
 import { DuplicateScanRule } from '../src/business/attendance/DuplicateScanRule.js';
+import { EarlierAttemptsRule } from '../src/business/attendance/EarlierAttemptsRule.js';
 import { EnrollmentRule } from '../src/business/attendance/EnrollmentRule.js';
 import { GeofenceRule } from '../src/business/attendance/GeofenceRule.js';
+import { RiskScore } from '../src/business/attendance/RiskScore.js';
+import { RiskSignal } from '../src/business/attendance/RiskSignal.js';
+import { ScanChallengeStore } from '../src/business/attendance/ScanChallengeStore.js';
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
+import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
+import { AttendanceController } from '../src/presentation/attendance/AttendanceController.js';
+import { AttendanceRoutes } from '../src/presentation/attendance/AttendanceRoutes.js';
 
 const START = new Date('2026-12-10T09:00:00Z');
 const minutesAfterStart = (m, ms = 0) => new Date(START.getTime() + m * 60_000 + ms);
@@ -62,6 +76,15 @@ class FakeRepository {
     Object.assign(record, data);
     return record;
   }
+  async settleReview(id, data) {
+    const record = this.records.find((r) => r.id === id && r.reviewStatus === 'PENDING');
+    if (!record) return null;
+    return Object.assign(record, data);
+  }
+  async findFlaggedReasons(sessionId, studentId) {
+    return this.attempts.filter((a) => a.sessionId === sessionId && a.studentId === studentId && a.flagged).map((a) => a.reason);
+  }
+  async findByStudent(studentId) { return this.records.filter((r) => r.studentId === studentId); }
   async findDeviceByStudent(studentId) { return this.devices.find((d) => d.studentId === studentId) ?? null; }
   async findDeviceByHash(deviceHash) { return this.devices.find((d) => d.deviceHash === deviceHash) ?? null; }
   async registerDevice(studentId, deviceHash) {
@@ -96,20 +119,47 @@ function setup({ at = minutesAfterStart(1), status = 'OPEN', room = ROOM, lateAf
     },
     async getSession() { return session; },
   };
+  const clock = { now: at };
+  const challenges = new ScanChallengeStore(30_000, () => clock.now);
   const validator = new ScanValidator([
     new ActiveStudentRule(repository),
     new EnrollmentRule(repository),
     new DuplicateScanRule(repository),
+    new SignatureRule(),
+    new ChallengeRule(challenges),
+    new EarlierAttemptsRule(repository),
     new GeofenceRule(repository),
     new DeviceBindingRule(repository),
   ]);
-  const service = new AttendanceService({ repository, sessions, validator, audit, events, now: () => at });
-  return { service, repository, audit };
+  const service = new AttendanceService({ repository, sessions, validator, challenges, audit, events, now: () => clock.now });
+  return { service, repository, audit, clock };
 }
 
-/** A scan from inside the room, on the student's own phone. */
-const scanFrom = (service, studentId, origin = {}) =>
-  service.scan('ok', studentId, { location: INSIDE, deviceId: `phone-of-${studentId}-0000`, ip: '10.0.0.5', ...origin });
+/** One signing key per phone name, created on first use. */
+const phones = new Map();
+function phone(name, namedCurve = 'P-256') {
+  if (!phones.has(name)) {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve });
+    const spki = publicKey.export({ format: 'der', type: 'spki' });
+    phones.set(name, {
+      publicKey: spki.toString('base64url'),
+      fingerprint: createHash('sha256').update(spki).digest('hex'),
+      sign: (payload) =>
+        sign('sha256', Buffer.from(payload), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+    });
+  }
+  return phones.get(name);
+}
+
+/** A signed scan from inside the room, on the student's own phone. `sent` overrides what arrives at the server. */
+function scanFrom(service, studentId, { location = INSIDE, phoneName = `phone-of-${studentId}-0000`, sent = {}, challenge } = {}) {
+  challenge ??= service.issueChallenge(studentId).challenge;
+  const signed = phoneName && {
+    publicKey: phone(phoneName).publicKey,
+    signature: phone(phoneName).sign(scanPayload({ challenge, token: 'ok', location })),
+  };
+  return service.scan('ok', studentId, { location, challenge, ...signed, ip: '10.0.0.5', ...sent });
+}
 
 const rejects = (promise, reason) => assert.rejects(promise, { reason });
 const PROFESSOR = { id: 'p1', ip: '10.0.0.1' };
@@ -197,25 +247,297 @@ test('haversine distance matches a known value (Prishtina → Prizren ≈ 56 km)
   assert.equal(GeofenceRule.distanceMeters(ROOM, ROOM), 0);
 });
 
-// ---------- device binding ----------
+// ---------- signature ----------
 
-test('device: the first accepted scan registers the device; only its hash is stored', async () => {
+test('signature: a signature made by a browser (WebCrypto) is accepted', async () => {
   const { service, repository } = setup();
-  await scanFrom(service, 's1', { deviceId: 'phone-of-s1-0000' });
-  assert.equal(repository.devices.length, 1);
-  assert.equal(repository.devices[0].deviceHash, AttendanceService.hashDevice('phone-of-s1-0000'));
-  assert.notEqual(repository.devices[0].deviceHash, 'phone-of-s1-0000');
+  const { publicKey, privateKey } = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const base64url = (buffer) => Buffer.from(buffer).toString('base64url');
+  const { challenge } = service.issueChallenge('s1');
+  const payload = Buffer.from(scanPayload({ challenge, token: 'ok', location: INSIDE }));
+  await service.scan('ok', 's1', {
+    location: INSIDE,
+    challenge,
+    publicKey: base64url(await webcrypto.subtle.exportKey('spki', publicKey)),
+    signature: base64url(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, payload)),
+  });
+  assert.equal(repository.records.length, 1);
 });
 
-test('device: a scan without a device id is DEVICE_REQUIRED', async () => {
+test('signature: changed data, a copied public key or a missing signature is refused, flagged, registers nothing', async () => {
+  const { service, repository } = setup();
+  const { challenge } = service.issueChallenge('s1');
+  const otherToken = phone('phone-of-s1-0000').sign(scanPayload({ challenge, token: 'other', location: INSIDE }));
+  const forged = [
+    { location: metersNorth(10) }, // the position was changed after signing
+    { location: null },
+    { challenge, signature: otherToken }, // signed for another QR code
+    { publicKey: phone('victim-phone').publicKey }, // public key copied, private key missing
+    { challenge }, // a valid challenge, swapped in after signing
+    { challenge: null },
+    { signature: null },
+    { signature: 'A'.repeat(86) },
+  ];
+  for (const sent of forged) await rejects(scanFrom(service, 's1', { sent }), 'SIGNATURE_INVALID');
+  assert.ok(repository.attempts.every((a) => a.flagged));
+  assert.equal(repository.devices.length, 0);
+  assert.equal(repository.records.length, 0);
+});
+
+test('signature: a malformed key or another curve is refused', async () => {
   const { service } = setup();
-  await rejects(scanFrom(service, 's1', { deviceId: null }), 'DEVICE_REQUIRED');
+  await rejects(scanFrom(service, 's1', { sent: { publicKey: 'A'.repeat(122) } }), 'SIGNATURE_INVALID');
+  phone('p384-phone', 'P-384');
+  await rejects(scanFrom(service, 's1', { phoneName: 'p384-phone' }), 'SIGNATURE_INVALID');
+});
+
+// ---------- one-time challenge ----------
+
+test('challenge: works once; sending the same signed scan again is refused', async () => {
+  const { service, repository } = setup();
+  const { challenge } = service.issueChallenge('s1');
+  await scanFrom(service, 's1', { challenge });
+  repository.records = []; // so that DuplicateScanRule is not what stops the replay
+  await rejects(scanFrom(service, 's1', { challenge }), 'CHALLENGE_INVALID');
+  assert.equal(repository.records.length, 0);
+});
+
+test('challenge: a refused scan uses it up too', async () => {
+  const { service } = setup();
+  const { challenge } = service.issueChallenge('s1');
+  await rejects(scanFrom(service, 's1', { challenge, location: metersNorth(400) }), 'OUT_OF_RANGE');
+  await rejects(scanFrom(service, 's1', { challenge }), 'CHALLENGE_INVALID');
+});
+
+test('challenge: valid just under 30 s, expired at 30 s (not flagged)', async () => {
+  const { service, repository, clock } = setup();
+  const issuedAt = clock.now.getTime();
+  const first = service.issueChallenge('s1');
+  const second = service.issueChallenge('s2');
+  assert.equal(first.expiresAt.getTime(), issuedAt + 30_000);
+  clock.now = new Date(issuedAt + 29_999);
+  await scanFrom(service, 's1', { challenge: first.challenge });
+  clock.now = new Date(issuedAt + 30_000);
+  await rejects(scanFrom(service, 's2', { challenge: second.challenge }), 'CHALLENGE_INVALID');
+  assert.equal(repository.attempts.at(-1).flagged, false);
+});
+
+test('challenge: unknown or another student\'s is refused, and stays usable for its owner', async () => {
+  const { service } = setup();
+  const { challenge } = service.issueChallenge('s1');
+  await rejects(scanFrom(service, 's2', { challenge }), 'CHALLENGE_INVALID');
+  await rejects(scanFrom(service, 's2', { challenge: 'A'.repeat(43) }), 'CHALLENGE_INVALID');
+  await scanFrom(service, 's1', { challenge });
+});
+
+test('challenge: two parallel scans with the same challenge give one success', async () => {
+  const { service, repository } = setup();
+  const { challenge } = service.issueChallenge('s1');
+  const results = await Promise.allSettled([scanFrom(service, 's1', { challenge }), scanFrom(service, 's1', { challenge })]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(results.find((r) => r.reason).reason.reason, 'CHALLENGE_INVALID');
+  assert.equal(repository.records.length, 1);
+});
+
+test('challenge over HTTP: ask, sign, scan; the same request again is refused', async () => {
+  const { service, repository } = setup();
+  const guard = {
+    requireRole: () => (req, _res, next) => { req.user = { id: 's1' }; next(); },
+    currentUser: (req) => req.user,
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/api/attendance', AttendanceRoutes.create(new AttendanceController(service, guard), guard));
+  app.use(errorHandler);
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  try {
+    const post = async (path, body) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/attendance${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const issued = await post('/challenge');
+    assert.equal(issued.status, 201);
+    const { challenge } = issued.body;
+    const { publicKey, sign: signPayload } = phone('phone-of-s1-0000');
+    const scan = {
+      token: 'ok', challenge, publicKey, location: INSIDE,
+      signature: signPayload(scanPayload({ challenge, token: 'ok', location: INSIDE })),
+    };
+    assert.equal((await post('/scan', scan)).status, 201);
+    repository.records = [];
+    const replay = await post('/scan', scan);
+    assert.equal(replay.status, 400);
+    assert.equal(replay.body.reason, 'CHALLENGE_INVALID');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+// ---------- risk score and review ----------
+
+const riskOf = ({ reviewStatus, riskScore, riskReasons }) => ({ reviewStatus, riskScore, riskReasons: [...riskReasons] });
+
+/** s1's account was tried on s2's phone, then s1 scans with their own: 40 + 10 points, needs review. */
+async function pendingReview(options) {
+  const context = setup(options);
+  await scanFrom(context.service, 's2');
+  await rejects(scanFrom(context.service, 's1', { phoneName: 'phone-of-s2-0000' }), 'DEVICE_SHARED');
+  const record = await scanFrom(context.service, 's1');
+  return { ...context, record };
+}
+
+test('risk score: needs review from exactly 40 points; clean passes give no reason', () => {
+  const score = (...points) => new RiskScore(points.map((p) => (p ? new RiskSignal(p, `R${p}`) : RiskSignal.NONE)));
+  assert.equal(score(0, 39).needsReview, false);
+  assert.equal(score(20, 19).needsReview, false);
+  assert.equal(score(20, 0, 20).needsReview, true);
+  assert.deepEqual([...score(0, 10, 20).reasons], ['R10', 'R20']);
+});
+
+test('risk: a new phone gives 10 points, a known phone none; both simply present', async () => {
+  const { service, repository } = setup();
+  const first = await scanFrom(service, 's1');
+  assert.deepEqual(riskOf(first), { reviewStatus: null, riskScore: 10, riskReasons: ['NEW_DEVICE'] });
+  repository.records = [];
+  assert.deepEqual(riskOf(await scanFrom(service, 's1')), { reviewStatus: null, riskScore: 0, riskReasons: [] });
+});
+
+test('risk: an earlier attempt from outside the room adds 20, not enough for a review', async () => {
+  const { service } = setup();
+  await rejects(scanFrom(service, 's1', { location: metersNorth(400) }), 'OUT_OF_RANGE');
+  assert.deepEqual(riskOf(await scanFrom(service, 's1')), {
+    reviewStatus: null, riskScore: 30, riskReasons: ['EARLIER_OUT_OF_RANGE', 'NEW_DEVICE'],
+  });
+});
+
+test('risk: an earlier attempt on another phone needs review; the status stays PRESENT or LATE', async () => {
+  const { record } = await pendingReview();
+  assert.equal(record.status, 'PRESENT');
+  assert.deepEqual(riskOf(record), {
+    reviewStatus: 'PENDING', riskScore: 50, riskReasons: ['EARLIER_DEVICE_CONFLICT', 'NEW_DEVICE'],
+  });
+  assert.equal((await pendingReview({ at: minutesAfterStart(20) })).record.status, 'LATE');
+
+  const mismatch = setup();
+  mismatch.repository.devices.push({ studentId: 's1', deviceHash: phone('phone-of-s1-0000').fingerprint });
+  await rejects(scanFrom(mismatch.service, 's1', { phoneName: 'friend-phone' }), 'DEVICE_MISMATCH');
+  assert.equal((await scanFrom(mismatch.service, 's1')).reviewStatus, 'PENDING');
+});
+
+test('risk: attempts of other students or sessions do not count', async () => {
+  const { service, repository } = setup();
+  repository.attempts.push({ sessionId: 'other', studentId: 's1', flagged: true, reason: 'DEVICE_SHARED' });
+  await rejects(scanFrom(service, 's2', { location: metersNorth(400) }), 'OUT_OF_RANGE');
+  assert.equal((await scanFrom(service, 's1')).riskScore, 10);
+});
+
+test('risk: a refusal stops the later rules', async () => {
+  const ran = [];
+  const rule = (name, check) => ({ check: async () => { ran.push(name); return check(); } });
+  const validator = new ScanValidator([
+    rule('a', () => RiskSignal.NONE),
+    rule('b', () => { throw new Error('refused'); }),
+    rule('c', () => RiskSignal.NONE),
+  ]);
+  await assert.rejects(validator.validate({}), /refused/);
+  assert.deepEqual(ran, ['a', 'b']);
+});
+
+test('review: confirming keeps the status and is audited; a second decision is refused', async () => {
+  const { service, audit, record } = await pendingReview();
+  const listener = new RecordingListener();
+  service.addAbsencesRecordedListener(listener);
+  const confirmed = await service.reviewRecord(record.id, 'CONFIRMED', undefined, PROFESSOR);
+  assert.deepEqual([confirmed.status, confirmed.reviewStatus, confirmed.method], ['PRESENT', 'CONFIRMED', 'QR']);
+  assert.equal(audit.entries.at(-1).action, 'attendance.review');
+  assert.equal(audit.entries.at(-1).details.decision, 'CONFIRMED');
+  assert.equal(listener.events.length, 0);
+  await assert.rejects(service.reviewRecord(record.id, 'REJECTED', 'nuk ishte', PROFESSOR), { name: 'InvalidStateError' });
+  assert.equal(audit.entries.length, 1);
+});
+
+test('review: rejecting needs a note, makes the student ABSENT, warns the listeners and publishes', async () => {
+  const events = new RecordingPublisher();
+  const { service, audit, record } = await pendingReview({ events });
+  const listener = new RecordingListener();
+  service.addAbsencesRecordedListener(listener);
+  await assert.rejects(service.reviewRecord(record.id, 'REJECTED', ' ', PROFESSOR), { name: 'InvalidInputError' });
+  const rejected = await service.reviewRecord(record.id, 'REJECTED', ' Nuk ishte në sallë ', PROFESSOR);
+  assert.deepEqual(
+    [rejected.status, rejected.reviewStatus, rejected.method, rejected.markedById, rejected.note],
+    ['ABSENT', 'REJECTED', 'MANUAL', 'p1', 'Nuk ishte në sallë'],
+  );
+  assert.deepEqual([audit.entries[0].details.from, audit.entries[0].details.to], ['PRESENT', 'ABSENT']);
+  assert.deepEqual(listener.events.map((e) => e.studentIds), [['s1']]);
+  assert.deepEqual(events.events.at(-1).data, { studentId: 's1', status: 'ABSENT' });
+});
+
+test('review: only the professor of the session, a valid decision and a scan that waits for it', async () => {
+  const { service, repository, record } = await pendingReview();
+  await assert.rejects(service.reviewRecord(record.id, 'CONFIRMED', undefined, { id: 'other' }), { name: 'ForbiddenError' });
+  await assert.rejects(service.reviewRecord(record.id, 'PENDING', undefined, PROFESSOR), { name: 'InvalidInputError' });
+  await assert.rejects(service.reviewRecord('missing', 'CONFIRMED', undefined, PROFESSOR), { name: 'NotFoundError' });
+  const clean = repository.records.find((r) => r.studentId === 's2');
+  await assert.rejects(service.reviewRecord(clean.id, 'REJECTED', 'arsye', PROFESSOR), { name: 'InvalidStateError' });
+  assert.equal(record.reviewStatus, 'PENDING');
+});
+
+test('review: of two simultaneous decisions only one counts', async () => {
+  const { service, audit, record } = await pendingReview();
+  const results = await Promise.allSettled([
+    service.reviewRecord(record.id, 'CONFIRMED', undefined, PROFESSOR),
+    service.reviewRecord(record.id, 'REJECTED', 'nuk ishte', PROFESSOR),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(audit.entries.length, 1);
+});
+
+test('review: a manual status change settles it', async () => {
+  const late = await pendingReview();
+  assert.equal((await late.service.changeStatus(late.record.id, 'LATE', 'erdhi vonë', PROFESSOR)).reviewStatus, 'CONFIRMED');
+  const absent = await pendingReview();
+  assert.equal((await absent.service.changeStatus(absent.record.id, 'ABSENT', 'nuk ishte', PROFESSOR)).reviewStatus, 'REJECTED');
+});
+
+test('students see that a scan waits for review, but not the points or the reasons', async () => {
+  const pending = { id: 'r1', status: 'PRESENT', reviewStatus: 'PENDING', riskScore: 50, riskReasons: ['NEW_DEVICE'] };
+  const controller = new AttendanceController(
+    { scan: async () => pending, getStudentRecords: async () => [pending] },
+    { currentUser: () => ({ id: 's1' }) },
+  );
+  const sent = [];
+  const res = { status() { return this; }, json(body) { sent.push(body); } };
+  await controller.scan({ body: { token: 'ok' } }, res);
+  await controller.myAttendance({}, res);
+  const visible = { id: 'r1', status: 'PRESENT', reviewStatus: 'PENDING' };
+  assert.deepEqual(sent, [visible, [visible]]);
+});
+
+// ---------- device binding ----------
+
+test('device: the first accepted scan registers the device; only its key fingerprint is stored', async () => {
+  const { service, repository } = setup();
+  await scanFrom(service, 's1', { phoneName: 'phone-of-s1-0000' });
+  assert.equal(repository.devices.length, 1);
+  assert.equal(repository.devices[0].deviceHash, phone('phone-of-s1-0000').fingerprint);
+  assert.match(repository.devices[0].deviceHash, /^[0-9a-f]{64}$/);
+});
+
+test('device: a scan without a key is DEVICE_REQUIRED', async () => {
+  const { service } = setup();
+  await rejects(scanFrom(service, 's1', { phoneName: null }), 'DEVICE_REQUIRED');
 });
 
 test('device: a second student on the same phone is DEVICE_SHARED and flagged', async () => {
   const { service, repository } = setup();
-  await scanFrom(service, 's1', { deviceId: 'shared-phone-00000' });
-  await rejects(scanFrom(service, 's2', { deviceId: 'shared-phone-00000' }), 'DEVICE_SHARED');
+  await scanFrom(service, 's1', { phoneName: 'shared-phone-00000' });
+  await rejects(scanFrom(service, 's2', { phoneName: 'shared-phone-00000' }), 'DEVICE_SHARED');
   const attempt = repository.attempts.at(-1);
   assert.equal(attempt.flagged, true);
   assert.equal(attempt.studentId, 's2');
@@ -224,13 +546,13 @@ test('device: a second student on the same phone is DEVICE_SHARED and flagged', 
 
 test('device: the same student on another phone is DEVICE_MISMATCH until an admin resets it', async () => {
   const { service, repository } = setup();
-  repository.devices.push({ studentId: 's1', deviceHash: AttendanceService.hashDevice('old-phone-0000000') });
-  await rejects(scanFrom(service, 's1', { deviceId: 'new-phone-0000000' }), 'DEVICE_MISMATCH');
+  repository.devices.push({ studentId: 's1', deviceHash: phone('old-phone-0000000').fingerprint });
+  await rejects(scanFrom(service, 's1', { phoneName: 'new-phone-0000000' }), 'DEVICE_MISMATCH');
   assert.equal(repository.attempts.at(-1).flagged, true);
 
   assert.equal(await service.resetDevice('s1'), true);
   assert.equal(await service.resetDevice('s1'), false);
-  await scanFrom(service, 's1', { deviceId: 'new-phone-0000000' });
+  await scanFrom(service, 's1', { phoneName: 'new-phone-0000000' });
 });
 
 test('device: a scan refused by another rule does not register the device', async () => {
@@ -259,7 +581,7 @@ test('every attempt is logged: accepted, each refusal, and an invalid code (sess
   assert.equal(accepted.ip, '10.0.0.5');
   assert.equal(accepted.latitude, INSIDE.latitude);
   assert.equal(accepted.accuracy, INSIDE.accuracy);
-  assert.equal(accepted.deviceHash, AttendanceService.hashDevice('phone-of-s1-0000'));
+  assert.equal(accepted.deviceHash, phone('phone-of-s1-0000').fingerprint);
 });
 
 test('a failing log write never changes the answer to the student', async (t) => {
@@ -272,8 +594,8 @@ test('a failing log write never changes the answer to the student', async (t) =>
 
 test('flagged attempts: only for the professor of the session', async () => {
   const { service } = setup();
-  await scanFrom(service, 's1', { deviceId: 'shared-phone-00000' });
-  await rejects(scanFrom(service, 's2', { deviceId: 'shared-phone-00000' }), 'DEVICE_SHARED');
+  await scanFrom(service, 's1', { phoneName: 'shared-phone-00000' });
+  await rejects(scanFrom(service, 's2', { phoneName: 'shared-phone-00000' }), 'DEVICE_SHARED');
   const flagged = await service.getFlaggedAttempts('c1', 'p1');
   assert.deepEqual(flagged.map((a) => a.reason), ['DEVICE_SHARED']);
   await assert.rejects(service.getFlaggedAttempts('c1', 'other'), { name: 'ForbiddenError' });
@@ -431,7 +753,7 @@ test('live events: a flagged attempt publishes FLAGGED after it is logged; a pla
     this.events.push({ topic, type, data });
   };
   await scanFrom(service, 's1');
-  await rejects(scanFrom(service, 's2', { deviceId: 'phone-of-s1-0000' }), 'DEVICE_SHARED');
+  await rejects(scanFrom(service, 's2', { phoneName: 'phone-of-s1-0000' }), 'DEVICE_SHARED');
   await rejects(service.scan('expired', 's2'), 'INVALID_TOKEN');
   assert.deepEqual(events.events.map((e) => e.type), ['attendance', 'flagged']);
   assert.deepEqual(events.events[1].data, { studentId: 's2', reason: 'DEVICE_SHARED' });

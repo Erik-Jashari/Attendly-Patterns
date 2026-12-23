@@ -44,6 +44,7 @@ export const AuditAction = Object.freeze({
 
   ATTENDANCE_MARKED: 'attendance.mark',
   ATTENDANCE_CHANGED: 'attendance.change',
+  ATTENDANCE_REVIEWED: 'attendance.review',
 
   JUSTIFICATION_SUBMITTED: 'justification.submit',
   JUSTIFICATION_APPROVED: 'justification.approve',

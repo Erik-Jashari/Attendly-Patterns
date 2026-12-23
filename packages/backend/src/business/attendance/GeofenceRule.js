@@ -1,4 +1,5 @@
 import { MAX_LOCATION_ACCURACY_METERS, ScanRejectReason } from '@attendly/shared';
+import { RiskSignal } from './RiskSignal.js';
 import { ScanRejectedError } from './ScanRejectedError.js';
 import { ScanRule } from './ScanRule.js';
 
@@ -23,8 +24,8 @@ export class GeofenceRule extends ScanRule {
 
   async check({ session, location }) {
     const room = session.room;
-    if (room?.latitude == null || room?.longitude == null) return;
-    if (!(await this.#repository.requiresLocation(session.courseId))) return;
+    if (room?.latitude == null || room?.longitude == null) return RiskSignal.NONE;
+    if (!(await this.#repository.requiresLocation(session.courseId))) return RiskSignal.NONE;
 
     if (!location) throw new ScanRejectedError(ScanRejectReason.LOCATION_REQUIRED);
     if (!(location.accuracy <= MAX_LOCATION_ACCURACY_METERS)) {
@@ -34,6 +35,7 @@ export class GeofenceRule extends ScanRule {
     if (distanceMeters > room.radiusMeters + location.accuracy) {
       throw new ScanRejectedError(ScanRejectReason.OUT_OF_RANGE, { flagged: true, details: { distanceMeters } });
     }
+    return RiskSignal.NONE;
   }
 
   /**

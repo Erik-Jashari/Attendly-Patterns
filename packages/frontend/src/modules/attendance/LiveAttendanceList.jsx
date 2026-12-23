@@ -1,8 +1,9 @@
-import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, SessionEventType } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ReviewStatus, SessionEventType } from '@attendly/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import { changeRecord, getSessionRoster, markStudent } from './attendance-api.js';
 import FlaggedAttemptsPanel from './FlaggedAttemptsPanel.jsx';
+import ReviewPanel from './ReviewPanel.jsx';
 import './LiveAttendanceList.css';
 
 /** Several changes close together (e.g. a class scanning at once) cause one reload. */
@@ -74,6 +75,7 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
   const marked = roster?.filter((row) => isMarked(row.record)) ?? [];
   const others = roster?.filter((row) => row.record && !isMarked(row.record)) ?? [];
   const unmarked = roster?.filter((row) => !row.record) ?? [];
+  const toReview = marked.filter((row) => row.record.reviewStatus === ReviewStatus.PENDING);
   const markedCount = marked.length;
 
   useEffect(() => {
@@ -120,6 +122,7 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
       </h3>
       {error && <p className="alert alert-error">{error}</p>}
       {roster && markedCount === 0 && <p className="muted">Ende nuk ka skanuar asnjë student.</p>}
+      <ReviewPanel rows={toReview} onReviewed={load} />
       <ul className="la-list">{marked.map(renderRow)}</ul>
 
       {others.length > 0 && (
