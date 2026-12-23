@@ -50,9 +50,9 @@ const semester = {
 };
 await upsert('semester', semester);
 
-// Rooms with a position, for the geofence check (approximate: correct them in the admin area).
-await upsert('room', { id: 'dev-room-a1', name: 'A1', building: 'UBT Lagjja Kalabria', latitude: 42.6486, longitude: 21.1586, radiusMeters: 60, capacity: 40 });
-await upsert('room', { id: 'dev-room-b2', name: 'B2', building: 'UBT Lagjja Kalabria', latitude: 42.6489, longitude: 21.1592, radiusMeters: 60, capacity: 80 });
+// Rooms with a position, for the geofence check (change them in the admin area, page "Sallat").
+await upsert('room', { id: 'dev-room-a1', name: 'A1', building: 'UBT Ferizaj', latitude: 42.367932, longitude: 21.155486, radiusMeters: 60, capacity: 40 });
+await upsert('room', { id: 'dev-room-b2', name: 'B2', building: 'UBT Dukagjini', latitude: 42.6534839, longitude: 21.1466426, radiusMeters: 60, capacity: 80 });
 
 const course = {
   id: 'dev-course',
@@ -92,7 +92,7 @@ for (const studentId of ['dev-student', 'dev-student-2', 'dev-student-3']) {
 }
 
 // Forget the previous test run.
-const sessionId = 'dev-session';
+const sessionId = { in: ['dev-session', 'dev-session-b2'] };
 await db.justification.deleteMany({ where: { record: { sessionId } } });
 await db.attendanceRecord.deleteMany({ where: { sessionId } });
 await db.scanAttempt.deleteMany({ where: { sessionId } });
@@ -102,17 +102,17 @@ await db.secondCheckConfirmation.deleteMany({ where: { sessionId } });
 await db.device.deleteMany({ where: { studentId: { in: ['dev-student', 'dev-student-2', 'dev-student-3'] } } });
 await db.passkey.deleteMany({ where: { studentId: { in: ['dev-student', 'dev-student-2', 'dev-student-3'] } } });
 
-// A session today (local date, as the professor page asks for it), starting now, for 2 hours.
+// Two sessions today (local date, as the professor page asks for it), one per room, starting now, for 2 hours.
 const now = new Date();
 const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-await upsert('classSession', {
-  id: sessionId,
+const testSession = (id, roomId) => ({
+  id,
   courseId: course.id,
   professorId: 'dev-professor',
   date: today,
   startTime: now,
   endTime: new Date(now.getTime() + 2 * 60 * 60 * 1000),
-  roomId: 'dev-room-a1',
+  roomId,
   lateAfterMinutes: course.lateAfterMinutes,
   status: 'SCHEDULED',
   openedAt: null,
@@ -121,6 +121,8 @@ await upsert('classSession', {
   security: Prisma.DbNull,
   secondCheckAt: null,
 });
+await upsert('classSession', testSession('dev-session', 'dev-room-a1'));
+await upsert('classSession', testSession('dev-session-b2', 'dev-room-b2'));
 
 // A weekly timetable for DEV101 (Monday and Wednesday). The admin page "Orari" generates
 // the semester's sessions from it with one click.

@@ -44,7 +44,7 @@ PUBLIC_URL=https://attendly.tail50e101.ts.net
 
 ## Try scanning again
 
-Clears today's test scans and the test students' phones and passkeys, and gives the session two new hours. Passwords and 2FA stay, so the site can stay public:
+Clears the test scans and the test students' phones and passkeys, and gives both DEV101 test sessions (rooms A1 and B2) two new hours. Passwords and 2FA stay, so the site can stay public:
 
 ```bash
 cat docker/reset-scans.sql | docker compose exec -T db psql -q -U attendly -d attendly
@@ -54,7 +54,7 @@ Then reload the pages and open the session again as the professor.
 
 ## Reset the demo data
 
-The test session is always for the day the seed runs, so do this on the morning of the demo. It clears the test students' scans, phones and passkeys.
+The two test sessions (rooms A1 and B2) are always for the day the seed runs, so do this on the morning of the demo. It clears the test students' scans, phones and passkeys.
 
 1. Not public: `tailscale funnel --https=443 off`
 2. `docker compose up -d` and `docker compose exec backend npm run db:seed`
