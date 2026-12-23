@@ -1,0 +1,70 @@
+# Attendance anti-cheat: what was built
+
+23 December 2026 · attendance module (Albion) · based on [plan.md](plan.md)
+
+## In short
+
+A scan is now signed by the phone, works only once, and gets a risk score. The result is **present**, **needs review** or **refused**. Points alone never refuse a student: the professor decides the unclear cases.
+
+## After pulling
+
+1. `npm install`, `npm run db:migrate`, `npm run db:generate`. For test data also `npm run db:seed` (it clears the test students' scans and phones).
+2. Phones registered before this change need **"Rivendos pajisjen"** once.
+
+## How a scan works
+
+1. The page reads the location and asks the server for a one-time challenge (`POST /api/attendance/challenge`, valid for 30 s, for that student only).
+2. The browser signs the challenge, the QR token and the location with its own key.
+3. The server runs the rules in this order. The first broken rule refuses the scan; the others add risk points.
+
+| # | Rule | Refuses when | Points |
+| --- | --- | --- | --- |
+| 1 | `ActiveStudentRule` | The account is not active | |
+| 2 | `EnrollmentRule` | Not enrolled in the course | |
+| 3 | `DuplicateScanRule` | Already marked in this session | |
+| 4 | `SignatureRule` (new) | No key, or a wrong signature | |
+| 5 | `ChallengeRule` (new) | Challenge unknown, used or expired | |
+| 6 | `EarlierAttemptsRule` (new) | Never | 20 after an attempt outside the room, 40 after one on another or someone else's phone (same session) |
+| 7 | `GeofenceRule` | No location, GPS error over 100 m, or too far away | 40 when it fits only with more than 25 m of GPS error |
+| 8 | `DeviceBindingRule` | The phone belongs to another student, or the student has another phone | 10 for a new phone, 40 after the first 14 days |
+
+From **40 points** the scan needs review. The points are in `RiskSignal.js`, the threshold in `RiskScore.js`. They are starting values, to be tuned on cheat day.
+
+## What each part does
+
+- **Signing key** (`scan-key.js`, `ScanKey.js`): an ECDSA P-256 key pair in the browser's IndexedDB. The private key cannot be exported. The SHA-256 of the public key identifies the phone (`Device.deviceHash`). It replaces the plain id in localStorage, which could be copied.
+- **One-time challenge** (`ScanChallengeStore.js`): a captured request cannot be sent again.
+- **GPS cap:** the phone reports its own error, so only 25 m of it counts. 140 m from a 50 m room with a claimed error of 100 m now needs review; before, it was present.
+- **Late registration:** the 14 days start at the semester start or the student's enrollment, whichever is later. A reset phone follows the same rule.
+- **Review:** the professor sees **"Për shqyrtim"** in the live list, during and after the session. Confirm keeps the status. Reject needs a note, marks the student absent and forgets the phone if that scan registered it. Both are in the audit log.
+
+## For the other modules
+
+- **Reports (Amir):** nothing to change. The status stays PRESENT or LATE while a review is pending, so it counts as present until rejected. The roster endpoint now returns `reviewStatus`, `riskScore` and `riskReasons` for each record, for the live screen.
+- **Justifications (Ermir):** the review queue is built. A rejected scan is a normal absence, so it can be justified.
+- **Students** see that a scan waits for review, but not the points or reasons.
+- **Database:** migration `20261223120000_attendance_risk_review` adds three fields to `AttendanceRecord`.
+
+## What was tested
+
+- 248 backend and 4 frontend tests; CI runs both.
+- The real app and pages in headless Edge: scan, review and rejection on PostgreSQL 18; the GPS cap (faked location) and late registration on a temporary database.
+- By hand: a second student in the same browser was refused as `DEVICE_SHARED`.
+- **Not confirmed yet:** the camera on a real iPhone and Android, and a full class scanning at once.
+
+## What it does not stop
+
+- **A forwarded QR code** when "require location" is off: a friend at home scans with their own registered phone. Location is off by default. 5 s codes and two codes in a row are still open (sessions module).
+- **A second browser or private tab** in the first 14 days, for a student with no phone yet. A website cannot recognise the hardware. An app could, but only if scanning on the website is switched off, so that waits until the university adopts Attendly.
+- **A fake GPS app**, and **a friend holding your unlocked phone**. The second needs a headcount or spot check.
+- **A review left open:** the new phone stays registered until the professor decides. Settle reviews before the next session.
+- Clearing browser data deletes the key (Safari may do it after about a week without a visit). The student then needs a device reset.
+- Challenges are in the server's memory, so this assumes one backend instance.
+
+## Showing it in the demo
+
+1. **Shared phone:** scan as `dev-student`, then log in as `dev-student-2` in the same browser and scan. Refused and flagged.
+2. **Late phone:** scan as `dev-student-3` in another browser. Goes to review; reject it.
+3. **GPS:** first turn on "require location" for DEV101 in the admin area (reseeding turns it off again).
+
+Passkeys for strict classes are the next step and are not started.
