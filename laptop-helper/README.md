@@ -6,24 +6,38 @@ Without the program everything else in Attendly still works.
 
 ## Use it
 
-1. Open the session in Attendly and click **Lidh laptopin**. A code of six characters appears.
-2. Type it into the program and click **Lidhu**. The address must be the one Attendly is opened with.
-3. Leave the window open (it can be minimised) until the end of the class. It stops by itself when the session closes.
+**The first time on a laptop:** open the session, click **Lidh laptopin**, then **Shkarko programin**, and open the downloaded file. Its name carries the pairing code, so it connects by itself. The program is not signed, so Windows warns once: *More info* → *Run anyway*.
 
-The program gets a token for that session's room code only. It never sees the professor's login. Pairing a second laptop disconnects the first.
+**After that:** opening a session starts the program and connects it. The browser may ask for permission to open it; "always allow" ends that. The button **Lidh laptopin** does the same by hand.
+
+The window minimises itself while it sends and closes when the session ends. It turns Bluetooth on if it is off. If a professor closes it, it stays closed for that session.
+
+**By hand,** if the link does not work: open the program and type the code under **Me kod**.
+
+The program gets a token for that session's room code only. It never sees the professor's login. Connecting a second laptop disconnects the first.
+
+## What it changes on the laptop
+
+Only for the current Windows user, without administrator rights:
+
+- a copy of itself in `%LOCALAPPDATA%\Attendly`, so it still works when the Downloads folder is emptied;
+- the registry key `HKCU\Software\Classes\attendly`, so `attendly://` links open it;
+- the last address, in `%APPDATA%\Attendly\adresa.txt`.
+
+To remove it, delete those three. Any website can open an `attendly://` link, so one with another address than the saved one asks first.
 
 ## Build it
 
-Needs Windows 10 (2004) or later and the .NET SDK 10 or later. From this folder:
+Needs Windows and the .NET SDK. The program runs on the .NET Framework 4.8 that is part of Windows 10 and 11, so it is one file of about 30 KB with nothing to install.
 
 ```bash
-dotnet run                                                                    # try it
-dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+dotnet run                    # try it
+dotnet build -c Release       # also copies it to packages/frontend/public, where the website offers it
 ```
 
-`publish` makes one `AttendlyNdihmesi.exe` in `bin/Release/net10.0-windows10.0.19041.0/win-x64/publish`, which runs on a laptop without .NET. It is not signed, so Windows SmartScreen warns the first time.
+**After changing the program, run the Release build and commit the new `packages/frontend/public/AttendlyNdihmesi.exe`:** CI and Docker do not build it.
 
-Only `https://` addresses are accepted, and `http://` for the same computer (`http://localhost:3000`).
+Only `https://` addresses are accepted, and `http://` for the same computer (`http://localhost:5173`).
 
 ## What it broadcasts
 
@@ -39,6 +53,8 @@ Bluetooth LE manufacturer data, 14 bytes:
 
 | Class | Does |
 |---|---|
+| `Launch` | Reads the code from the link or from the file name |
+| `Installer` | The copy and the `attendly://` link |
 | `HelperForm` | The window |
 | `Broadcaster` | Asks for the next code, retries when the server does not answer, stops when the session ends |
 | `AttendlyServer` | The two requests (`/api/attendance/helper/...` in `openapi.yaml`) |

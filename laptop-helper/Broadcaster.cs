@@ -34,7 +34,7 @@ public sealed class Broadcaster(AttendlyServer server, string token)
                 beacon.Show(room.Code);
                 sinceCode.Restart();
                 // A moment later than the change, so the answer is surely the new code.
-                wait = TimeSpan.FromMilliseconds(Math.Clamp(room.ChangesInMs, 0, 60_000) + 50);
+                wait = TimeSpan.FromMilliseconds(Math.Min(Math.Max(room.ChangesInMs, 0), 60_000) + 50);
             }
             catch (UnreachableException e)
             {

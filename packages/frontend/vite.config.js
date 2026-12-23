@@ -27,8 +27,8 @@ const pwa = VitePWA({
   },
   workbox: {
     globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-    // Links into the API (Microsoft/Google login, the API docs) must reach the server, not the app shell.
-    navigateFallbackDenylist: [/^\/api\//],
+    // Links into the API (Microsoft/Google login, the API docs) and the laptop helper must reach the server, not the app shell.
+    navigateFallbackDenylist: [/^\/api\//, /\.exe$/],
     // The chart libraries are large; still precache them so the app opens offline.
     maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
   },

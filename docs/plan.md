@@ -157,7 +157,7 @@ The main page shows only the three levels. “Advanced” opens the full list, w
 
 Friends sitting together somewhere else hear only each other, so their group never links to the laptop. Someone arriving late may hear only the laptop, which is enough.
 
-**The laptop needs a small helper program.** A web page can show the QR but cannot broadcast Bluetooth. Windows 10 and later let a normal program [send beacon signals](https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/bluetooth-low-energy-overview), with room for [about 20 bytes](https://learn.microsoft.com/ko-kr/windows/apps/develop/devices-sensors/ble-beacon), which is enough for a short code. The professor installs it once and types a pairing code from the Attendly page. Start with Windows; a Mac version can come later.
+**The laptop needs a small helper program.** A web page can show the QR but cannot broadcast Bluetooth. Windows 10 and later let a normal program [send beacon signals](https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/bluetooth-low-energy-overview), with room for [about 20 bytes](https://learn.microsoft.com/ko-kr/windows/apps/develop/devices-sensors/ble-beacon), which is enough for a short code. The professor downloads it once from the session page; it connects by itself. Start with Windows; a Mac version can come later.
 
 If the helper is not installed, everything else still works.
 

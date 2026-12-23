@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
+using Windows.Devices.Radios;
 
 namespace Attendly.LaptopHelper;
 
@@ -11,7 +12,7 @@ namespace Attendly.LaptopHelper;
 public sealed class RoomCodeBeacon : IDisposable
 {
     public const ushort CompanyId = 0xFFFF;
-    private static readonly byte[] Prefix = "AT"u8.ToArray();
+    private static readonly byte[] Prefix = [(byte)'A', (byte)'T'];
     private const int CodeBytes = 12;
 
     private BluetoothLEAdvertisementPublisher? _publisher;
@@ -19,14 +20,19 @@ public sealed class RoomCodeBeacon : IDisposable
     /// <summary>Windows started or stopped sending; the error is Success when all is well. Any thread.</summary>
     public event Action<BluetoothLEAdvertisementPublisherStatus, BluetoothError>? StatusChanged;
 
-    /// <summary>Null when this laptop can broadcast, otherwise the reason, for the professor.</summary>
-    public static async Task<string?> FindProblemAsync()
+    /// <summary>
+    /// Turns Bluetooth on if it is off: the professor asked for the signal by connecting the program.
+    /// Null when this laptop can broadcast, otherwise the reason, for the professor.
+    /// </summary>
+    public static async Task<string?> PrepareAsync()
     {
         var adapter = await BluetoothAdapter.GetDefaultAsync();
         if (adapter is null) return "Ky laptop nuk ka Bluetooth.";
         if (!adapter.IsPeripheralRoleSupported) return "Bluetooth-i i këtij laptopi nuk mund të dërgojë sinjal.";
         var radio = await adapter.GetRadioAsync();
-        return radio.State == Windows.Devices.Radios.RadioState.On ? null : "Bluetooth është i fikur. Ndizeni te cilësimet e Windows.";
+        if (radio.State == RadioState.On) return null;
+        if (await Radio.RequestAccessAsync() == RadioAccessStatus.Allowed) await radio.SetStateAsync(RadioState.On);
+        return radio.State == RadioState.On ? null : "Bluetooth është i fikur. Ndizeni te cilësimet e Windows dhe provoni përsëri.";
     }
 
     /// <summary>Replaces the code that is being sent.</summary>

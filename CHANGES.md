@@ -176,6 +176,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - The median signal gives **strong**, **some** or **no** evidence. No evidence never counts against a student: the website and iPhones cannot send any.
 - If **another class's laptop** is at least 10 dB louder than the student's own, the scan goes to review with 40 points. A decision the professor has already made stays.
 - **Laptop helper:** a small Windows program ([laptop-helper](laptop-helper/README.md)) does the broadcasting. The session page gives a six-character code (five minutes, one use); the program exchanges it for a token that is good only for that session's room code, so it never sees the professor's login.
+- **Nothing to type:** the first time, the session page offers the program for download (32 KB) with the code in its file name, so opening it connects it. Afterwards opening a session starts it through an `attendly://` link. The code can still be typed by hand.
 - The switch "Bluetooth nga laptopi juaj" is on for Standard and Strict. Only the Android app can report; no report never counts against a student.
 - The professor's list shows the evidence under the student's name ("Bluetooth: afër laptopit" or "në rrethinë", with the signal). No evidence shows nothing.
 - **Android app** ([android-app](android-app/README.md)): the website in a native shell that also listens for 6 seconds after an accepted scan. The website itself still scans without it.
@@ -491,6 +492,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
 - Bluetooth shows that a phone was **near** the laptop, not in the room: it passes through floors. The phone reports the signal itself, so a modified app can invent it. The evidence is in memory, so a restart forgets it.
 - The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Classes that ask for face, fingerprint or PIN need the browser: the app's web view has no passkeys.
+- The laptop helper is not signed (a certificate costs money), so Windows and the browser warn at the first download. It is Windows only.
 - The laptop pairing is in memory too: after a server restart the professor pairs again. Whoever sees the pairing code first can use it, so it should not be on the projector ("Projektor" shows only the QR).
 - Scan challenges are also kept in memory: a restart forgets the open ones, and the student scans again.
 - The `EventHub` lives in the server's memory, so live events also assume **one backend instance** (several would need e.g. PostgreSQL LISTEN/NOTIFY or Redis).

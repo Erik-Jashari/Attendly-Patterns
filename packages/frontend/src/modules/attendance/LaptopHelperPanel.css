@@ -10,3 +10,30 @@
   font-weight: 700;
   letter-spacing: 0.15em;
 }
+
+.lh-steps {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+}
+
+.lh-panel .lh-steps li {
+  margin-bottom: 0.5rem;
+  padding: 0;
+  border: 0;
+}
+
+/* A link that looks like the main button: without this it keeps the dark colour of links. */
+.lh-panel a.lh-download {
+  display: inline-block;
+  margin-bottom: 0.25rem;
+  color: #fff;
+  text-decoration: none;
+}
+
+.lh-panel details {
+  margin-top: 0.75rem;
+}
+
+.lh-panel summary {
+  cursor: pointer;
+}

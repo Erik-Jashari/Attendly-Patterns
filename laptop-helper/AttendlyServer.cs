@@ -1,12 +1,24 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
+using System.Text;
+using System.Web.Script.Serialization;
 
 namespace Attendly.LaptopHelper;
 
-public sealed record Pairing(string Token, string? Course, string? Room);
-public sealed record RoomCode(string Code, int ChangesInMs);
+/// <summary>The answer of /helper/pair.</summary>
+public sealed class Pairing
+{
+    public string Token { get; set; } = "";
+    public string? Course { get; set; }
+    public string? Room { get; set; }
+}
+
+/// <summary>The answer of /helper/room-code.</summary>
+public sealed class RoomCode
+{
+    public string Code { get; set; } = "";
+    public int ChangesInMs { get; set; }
+}
 
 /// <summary>The server said no, and asking again will not help. The message is for the professor.</summary>
 public sealed class RefusedException(string message) : Exception(message);
@@ -17,6 +29,7 @@ public sealed class UnreachableException(string message, Exception? inner = null
 /// <summary>The two requests the helper makes (packages/backend/openapi.yaml, /api/attendance/helper).</summary>
 public sealed class AttendlyServer : IDisposable
 {
+    private static readonly JavaScriptSerializer Json = new();
     private readonly HttpClient _http;
 
     /// <param name="address">e.g. https://attendly.example; http only for this computer, so nobody can read the token</param>
@@ -32,7 +45,12 @@ public sealed class AttendlyServer : IDisposable
     }
 
     public Task<Pairing> PairAsync(string code, CancellationToken cancel) =>
-        SendAsync<Pairing>(new HttpRequestMessage(HttpMethod.Post, "/api/attendance/helper/pair") { Content = JsonContent.Create(new { code }) }, cancel);
+        SendAsync<Pairing>(
+            new HttpRequestMessage(HttpMethod.Post, "/api/attendance/helper/pair")
+            {
+                Content = new StringContent(Json.Serialize(new { code }), Encoding.UTF8, "application/json"),
+            },
+            cancel);
 
     public Task<RoomCode> GetRoomCodeAsync(string token, CancellationToken cancel)
     {
@@ -50,24 +68,22 @@ public sealed class AttendlyServer : IDisposable
             using (request)
             using (var response = await _http.SendAsync(request, cancel))
             {
-                if (response.IsSuccessStatusCode)
-                {
-                    return await response.Content.ReadFromJsonAsync<T>(cancel) ?? throw new JsonException("Empty answer.");
-                }
                 // The server is restarting or busy: worth another try.
-                if (response.StatusCode >= HttpStatusCode.InternalServerError || response.StatusCode == HttpStatusCode.TooManyRequests)
+                if (response.StatusCode >= HttpStatusCode.InternalServerError || (int)response.StatusCode == 429)
                 {
                     throw new UnreachableException("Serveri nuk po përgjigjet.");
                 }
-                var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancel);
-                throw new RefusedException(body.GetProperty("error").GetString() ?? "Serveri e refuzoi kërkesën.");
+                var body = await response.Content.ReadAsStringAsync();
+                if (response.IsSuccessStatusCode) return Json.Deserialize<T>(body);
+                var error = Json.Deserialize<Dictionary<string, object>>(body)["error"] as string;
+                throw new RefusedException(error ?? "Serveri e refuzoi kërkesën.");
             }
         }
         catch (Exception e) when (e is HttpRequestException || (e is OperationCanceledException && !cancel.IsCancellationRequested))
         {
             throw new UnreachableException("Nuk ka lidhje me serverin.", e);
         }
-        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidOperationException or NullReferenceException)
         {
             throw new RefusedException("Kjo adresë nuk është e Attendly-t.");
         }
