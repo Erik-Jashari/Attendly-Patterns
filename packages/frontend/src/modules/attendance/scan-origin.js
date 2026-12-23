@@ -1,39 +1,50 @@
-// Where a scan comes from: this browser's device id and the phone's position (anti-fraud).
-
-const DEVICE_KEY = 'attendly_device_id';
+// Where a scan comes from: this browser's signature and the phone's position (anti-fraud).
+import { scanPayload } from '@attendly/shared';
+import { signWithScanKey } from './scan-key.js';
 
 /**
- * A random id kept in this browser's storage, created on first use. The server stores only its hash
- * and binds it to the first student who scans with it. Clearing the browser data creates a new id,
- * which the server then sees as "another device".
- * @returns {string}
+ * Signs the scan with this browser's key. The server binds the key to the first student who scans
+ * with it. Clearing the browser data creates a new key, which the server sees as "another device".
+ * @param {{challenge: string, token: string, location: object | null}} scan exactly what is sent to the server
+ * @returns {Promise<{publicKey?: string, signature?: string}>}
  */
-export function getDeviceId() {
+export async function signScan(scan) {
   try {
-    let id = localStorage.getItem(DEVICE_KEY);
-    if (!id || !/^[A-Za-z0-9_-]{16,128}$/.test(id)) {
-      id = crypto.randomUUID().replaceAll('-', '');
-      localStorage.setItem(DEVICE_KEY, id);
-    }
-    return id;
+    localStorage.removeItem('attendly_device_id'); // the plain id used before the signing key
+    return await signWithScanKey(scanPayload(scan));
   } catch {
-    // Storage blocked (e.g. strict private mode): the server refuses the scan with a clear message.
-    return null;
+    // No key possible (storage blocked, plain HTTP): the server refuses the scan with a clear message.
+    return {};
   }
 }
 
 /**
- * The phone's position, or null if the student refuses, the browser cannot tell, or it takes too long.
- * The server decides whether the course needs it.
- * @returns {Promise<{latitude: number, longitude: number, accuracy: number} | null>}
+ * Follows the phone's position while the student prepares and scans, so that sending a scan never
+ * waits for the GPS (the QR code expires) and uses the newest position, not the first one.
+ * @param {{timeoutMs?: number, geolocation?: Geolocation}} [options]
+ * @returns {{ready: Promise<void>, latest: () => {latitude: number, longitude: number, accuracy: number} | null, stop: () => void}}
+ *   `ready` resolves with the first position, when the student refuses, or after the timeout. `latest()` is
+ *   null as long as there is no position; the server decides whether the course needs one.
  */
-export function getLocation({ timeoutMs = 10_000 } = {}) {
-  if (!navigator.geolocation) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30_000 },
+export function watchLocation({ timeoutMs = 10_000, geolocation = globalThis.navigator?.geolocation } = {}) {
+  if (!geolocation) return { ready: Promise.resolve(), latest: () => null, stop: () => {} };
+  let latest = null;
+  let watchId;
+  let timer;
+  const ready = new Promise((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+    watchId = geolocation.watchPosition(
+      ({ coords }) => {
+        latest = { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy };
+        resolve();
+      },
+      (error) => {
+        // Refused: no position will come. Other errors (no signal yet) may pass, so wait for the timeout.
+        if (error.code === 1) resolve();
+      },
+      { enableHighAccuracy: true, maximumAge: 30_000 },
     );
   });
+  ready.then(() => clearTimeout(timer));
+  return { ready, latest: () => latest, stop: () => geolocation.clearWatch(watchId) };
 }

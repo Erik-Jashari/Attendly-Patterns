@@ -1,40 +1,60 @@
+import { ReviewStatus } from '@attendly/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ScanCodeCollector } from '../sessions/ScanCodeCollector.js';
-import { sendScan } from './attendance-api.js';
+import { getScanChallenge, sendScan } from './attendance-api.js';
 import { createQrReader } from './qr-reader.js';
-import { getDeviceId, getLocation } from './scan-origin.js';
+import { signScan, watchLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
 export default function ScanPage() {
   const videoRef = useRef(null);
-  // Read before the camera opens: the codes change too fast to wait for the position after scanning.
-  const locationRef = useRef(null);
-  const [locating, setLocating] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const locationRef = useRef(null); // the running watchLocation(), null when nothing is open
+  const [step, setStep] = useState('idle'); // idle → locating → camera
   const [message, setMessage] = useState(null);
 
-  async function toggleCamera() {
-    setMessage(null);
-    if (scanning) {
-      setScanning(false);
-      return;
-    }
-    setLocating(true);
+  const scanning = step === 'camera';
+
+  /** The position comes first: once the camera has read the code, there is no time to wait for the GPS. */
+  async function open() {
+    const watch = watchLocation();
+    locationRef.current = watch;
+    setStep('locating');
     setMessage({ text: 'Duke marrë vendndodhjen…' });
-    locationRef.current = await getLocation();
-    setLocating(false);
-    setMessage(null);
-    setScanning(true);
+    await watch.ready;
+    if (locationRef.current !== watch) return; // stopped in the meantime
+    setMessage(watch.latest() ? null : { text: 'Vendndodhja nuk u gjet. Nëse lënda e kërkon, skanimi do të refuzohet.' });
+    setStep('camera');
   }
 
+  function stop() {
+    locationRef.current?.stop();
+    locationRef.current = null;
+    setStep('idle');
+  }
+
+  // Leaving the page stops the GPS too.
+  useEffect(
+    () => () => {
+      locationRef.current?.stop();
+      locationRef.current = null;
+    },
+    [],
+  );
+
   async function submit(code) {
-    setScanning(false);
+    const location = locationRef.current?.latest() ?? null;
+    stop();
+    const token = code.trim(); // the server trims it too, and the signature must cover the same text
+    // The position and this browser's signature go with the scan; the server decides what the course needs.
     setMessage({ text: 'Duke dërguar…' });
     try {
-      // The position and this browser's device id go with the scan; the server decides what the course needs.
-      const record = await sendScan(code, { deviceId: getDeviceId(), location: locationRef.current });
-      setMessage({ ok: true, text: record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] });
+      const challenge = await getScanChallenge();
+      const signed = await signScan({ challenge, token, location });
+      const record = await sendScan(token, { ...signed, challenge, location });
+      const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
+      const text = record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] + review;
+      setMessage({ ok: true, text });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
     }
@@ -71,7 +91,7 @@ export default function ScanPage() {
         tick();
       } catch {
         if (stopped) return;
-        setScanning(false);
+        stop();
         setMessage({ ok: false, text: 'Kamera nuk mund të hapet. Lejoni qasjen në kamerë.' });
       }
     }
@@ -84,6 +104,12 @@ export default function ScanPage() {
     };
   }, [scanning]);
 
+  function toggle() {
+    if (step === 'idle') return open();
+    setMessage(null);
+    stop();
+  }
+
   return (
     <section>
       <h2>Skano kodin QR</h2>
@@ -91,8 +117,8 @@ export default function ScanPage() {
         Skanoni me telefonin tuaj, brenda sallës. Shfletuesi do të kërkojë vendndodhjen: lejojeni.
       </p>
 
-      <button type="button" onClick={toggleCamera} disabled={locating}>
-        {scanning ? 'Ndalo' : 'Hap kamerën'}
+      <button type="button" onClick={toggle}>
+        {step === 'idle' ? 'Hap kamerën' : 'Ndalo'}
       </button>
       {scanning && <video ref={videoRef} muted playsInline style={{ width: '100%', maxWidth: 420 }} />}
 

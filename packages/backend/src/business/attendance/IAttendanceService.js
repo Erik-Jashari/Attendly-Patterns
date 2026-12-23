@@ -3,9 +3,20 @@
 /** Public interface of the attendance module (used by its controller, reports, justifications and admin). */
 export class IAttendanceService {
   /**
+   * A one-time value for the student's next scan; the phone signs it with the scan.
+   * @param {string} studentId
+   * @returns {{challenge: string, expiresAt: Date}}
+   */
+  issueChallenge(studentId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
    * @param {string} tokenValue
    * @param {string} studentId
-   * @param {{location?: import('./ScanContext.js').ScanLocation | null, deviceId?: string | null, ip?: string | null}} [origin]
+   * @param {{location?: import('./ScanContext.js').ScanLocation | null, publicKey?: string | null,
+   *   signature?: string | null, challenge?: string | null, ip?: string | null}} [origin]
+   *   the signature covers scanPayload({ challenge, token, location })
    */
   scan(tokenValue, studentId, origin) {
     throw new Error('Not implemented');
@@ -48,6 +59,14 @@ export class IAttendanceService {
 
   /** The professor changes the status of an existing record. Requires a note; audited. */
   changeStatus(recordId, status, note, actor) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * The professor confirms or rejects a scan that waits for review. Rejecting requires a note; audited.
+   * @param {'CONFIRMED' | 'REJECTED'} decision
+   */
+  reviewRecord(recordId, decision, note, actor) {
     throw new Error('Not implemented');
   }
 

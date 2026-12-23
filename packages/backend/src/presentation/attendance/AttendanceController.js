@@ -1,4 +1,4 @@
-import { MANUAL_STATUSES } from '@attendly/shared';
+import { MANUAL_STATUSES, ReviewStatus } from '@attendly/shared';
 import { z } from 'zod';
 
 const note = z.string().trim().min(3, 'Shkruani një shënim (të paktën 3 shkronja).').max(300);
@@ -8,8 +8,11 @@ const status = z.enum(MANUAL_STATUSES);
 export const AttendanceSchemas = Object.freeze({
   scan: z.object({
     token: z.string().trim().min(1, 'Mungon kodi QR.').max(200),
-    // Random id the browser keeps in localStorage (hashed by the service, never stored as is).
-    deviceId: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/, 'Identifikuesi i pajisjes nuk vlen.').optional(),
+    // The phone's public key and its signature of the scan, base64url (checked by SignatureRule).
+    publicKey: z.string().regex(/^[A-Za-z0-9_-]{16,200}$/, 'Çelësi i pajisjes nuk vlen.').optional(),
+    signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/, 'Nënshkrimi nuk vlen.').optional(),
+    // From POST /challenge (checked by ChallengeRule).
+    challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Kërkesa e skanimit nuk vlen.').optional(),
     location: z
       .object({
         latitude: z.number().min(-90).max(90),
@@ -20,7 +23,19 @@ export const AttendanceSchemas = Object.freeze({
   }),
   mark: z.object({ studentId: z.string().trim().min(1).max(60), status, note }),
   change: z.object({ status, note }),
+  review: z.object({
+    decision: z.enum([ReviewStatus.CONFIRMED, ReviewStatus.REJECTED]),
+    note: z.string().trim().max(300).optional(), // required for REJECTED (checked by the service)
+  }),
 });
+
+/** What a student may see of their record: not the risk points and reasons, which would help tune a cheat. */
+function forStudent(record) {
+  const visible = { ...record };
+  delete visible.riskScore;
+  delete visible.riskReasons;
+  return visible;
+}
 
 /** Translates HTTP to IAttendanceService calls. No business rules here. */
 export class AttendanceController {
@@ -36,17 +51,24 @@ export class AttendanceController {
     this.#authGuard = authGuard;
   }
 
-  /** POST /scan { token, deviceId?, location? } → 201 record */
+  /** POST /challenge → 201 { challenge, expiresAt } */
+  challenge = async (req, res) => {
+    res.status(201).json(this.#service.issueChallenge(this.#authGuard.currentUser(req).id));
+  };
+
+  /** POST /scan { token, challenge?, publicKey?, signature?, location? } → 201 record */
   scan = async (req, res) => {
-    const { token, deviceId, location } = req.body;
+    const { token, challenge, publicKey, signature, location } = req.body;
     // The student id always comes from the logged-in user, never from the request body.
     const studentId = this.#authGuard.currentUser(req).id;
-    const record = await this.#service.scan(token, studentId, { deviceId, location, ip: req.ip ?? null });
-    res.status(201).json(record);
+    const origin = { challenge, publicKey, signature, location, ip: req.ip ?? null };
+    const record = await this.#service.scan(token, studentId, origin);
+    res.status(201).json(forStudent(record));
   };
 
   myAttendance = async (req, res) => {
-    res.json(await this.#service.getStudentRecords(this.#authGuard.currentUser(req).id));
+    const records = await this.#service.getStudentRecords(this.#authGuard.currentUser(req).id);
+    res.json(records.map(forStudent));
   };
 
   sessionRecords = async (req, res) => {
@@ -77,5 +99,11 @@ export class AttendanceController {
   change = async (req, res) => {
     const { status, note } = req.body;
     res.json(await this.#service.changeStatus(req.params.id, status, note, this.#authGuard.actor(req)));
+  };
+
+  /** POST /records/:id/review { decision, note? } → 200 record */
+  review = async (req, res) => {
+    const { decision, note } = req.body;
+    res.json(await this.#service.reviewRecord(req.params.id, decision, note, this.#authGuard.actor(req)));
   };
 }

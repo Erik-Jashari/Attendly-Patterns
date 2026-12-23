@@ -126,22 +126,42 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 In v1 a student could send the QR code to a friend at home, or a friend could scan for them. Now every scan says where it comes from, and the professor sees what looks wrong.
 
 ### Location check (geofence)
-- For a course with **"require location"** on, the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy.
+- For a course with **"require location"** on, or a session whose security level checks location (Phase 8), the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy, of which **at most 25 m** counts. The phone reports its own accuracy, so it could simply claim a large error.
+- A scan that only fits with a larger error (up to 100 m) is accepted but **needs review**. Further away it is refused and flagged.
+- The page gets the location **before** it opens the camera and keeps it up to date, so a scan is sent the moment the code is read.
 - A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
 - If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
 - Class: `GeofenceRule` (haversine distance).
 
 ### One phone per student, one student per phone
-- The browser keeps a random **device id**; the server stores only its hash.
+- The browser keeps a **signing key that cannot be exported** (ECDSA P-256, in IndexedDB) and signs every scan with it. The server checks the signature and stores only the key's fingerprint. The key replaces the plain device id, which could be copied to another phone.
+- A scan whose signature does not match its data is refused and flagged.
+- Each scan also signs a **one-time challenge** from the server (`POST /api/attendance/challenge`, 30 seconds, one student), so a captured request cannot be sent again.
 - The student's first successful scan **registers** the phone.
 - A scan from **another phone** is refused until the admin presses **"Rivendos pajisjen"** (the student got a new phone).
 - A phone **already registered to another student** is refused: this is the "friend scans for you" case.
-- Class: `DeviceBindingRule`. It runs last, so only a scan that passed every other check registers a phone.
+- Classes: `SignatureRule`, `ScanKey`, `ChallengeRule`, `ScanChallengeStore`, `DeviceBindingRule`. The last one runs last, so only a scan that passed every other check registers a phone.
 
 ### Every attempt is logged, suspicious ones are flagged
 - Every scan, accepted or refused, is written to the scan log with the reason, the location, the device and the IP.
 - Attempts that look like cheating are **flagged**: another student's phone, the student's account on another phone, or a scan from outside the room.
 - The professor sees them in a **"Tentativa të dyshimta"** panel next to the live list.
+
+### Risk score: present, needs review or refused
+- Every check returns **points and a reason**. A broken rule still refuses the scan. Otherwise the points are added up, and from **40 points** the scan **needs review**. Points alone never refuse a student: the professor decides.
+
+| Signal | Points |
+|---|---|
+| First scan from a new phone, in the first two weeks | 10 |
+| First scan from a new phone, later | 40 |
+| Earlier attempt from outside the room, same session | 20 |
+| Earlier attempt from another or someone else's phone, same session | 40 |
+| Location fits only with more than 25 m of GPS error | 40 |
+
+- The professor sees these scans under **"Për shqyrtim"**, with the reasons, during the lesson and after it. **Confirm** keeps the status; **reject** needs a note, makes the student absent and forgets the phone if this scan registered it. Both go to the audit log.
+- Until then the student counts as present (or late), so the reports do not change. The student is told that the scan will be reviewed, but not the reasons.
+- **Late registration:** the two weeks start at the semester start or the student's enrollment in the course, whichever is later. After that a new phone (also after "Rivendos pajisjen") goes to review, because a friend's second browser or private tab looks exactly like a new phone.
+- Classes: `RiskSignal`, `RiskScore`, `EarlierAttemptsRule`, `AttendanceService.reviewRecord`, `ReviewPanel`.
 
 ### The professor can correct attendance
 - The live list now shows **every enrolled student**: who scanned (and when), who was marked by hand, and who is still missing.
@@ -287,7 +307,7 @@ The last phase makes the professor's screen **live** without polling, protects s
 - Library: `vite-plugin-pwa`.
 
 ### API documentation
-- `packages/backend/openapi.yaml` describes all 84 endpoints (bodies, roles, errors, the event stream). It is served as interactive docs at **`/api/docs`** and as JSON at `/api/docs/openapi.json`.
+- `packages/backend/openapi.yaml` describes all 86 endpoints (bodies, roles, errors, the event stream). It is served as interactive docs at **`/api/docs`** and as JSON at `/api/docs/openapi.json`.
 - A test fails if a route exists in the code but not in `openapi.yaml`, so the docs cannot fall behind.
 
 ### Other changes
@@ -386,10 +406,9 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | `20261219120000_sessions_timetable` | `TimetableSlot`; `ClassSession` gets a room relation (existing room names were converted to `Room` rows), `timetableSlotId`, `lateAfterMinutes`, `openedAt`, `closedAt`, `cancelReason`, and status `CANCELLED` |
 | `20261219180000_attendance_antifraud` | `Device` (one per student, hash unique), `ScanAttempt` (every scan with result, reason, flag, location, device, IP); `AttendanceRecord` gets `method` (QR / MANUAL / SYSTEM), `markedById` and `note`. Existing absences were marked SYSTEM |
 | `20261219200000_justifications_notifications` | `Notification`; `User.emailNotifications`; `Justification` gets `reviewComment` and copies of `studentId`, `courseId`, `sessionId` (filled from the record for existing rows) |
-
 | `20261220100000_totp_replay_guard` | `User.totpLastStep` (the last accepted 2FA code, so it cannot be used twice) |
-
 | `20261223100000_sessions_security_levels` | `CourseSecurity` (level and changed settings per course), `SecondCheckConfirmation`; `ClassSession` gets `security` (the rules copied at opening) and `secondCheckAt` |
+| `20261223120000_attendance_risk_review` | `AttendanceRecord` gets `reviewStatus` (PENDING / CONFIRMED / REJECTED, empty when no review is needed), `riskScore` and `riskReasons` |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -411,8 +430,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 4. API changes:
    - Login now returns a 15-minute token and sets a refresh cookie.
    - A session's `room` is now an object (`room.name`, `room.latitude`, …) instead of text.
-   - `POST /api/attendance/scan` takes `{ token, deviceId, location: { latitude, longitude, accuracy } }`. A refused scan answers 400 with `code: "SCAN_REJECTED"` and a `reason`.
-   - New professor endpoints: `GET /api/attendance/sessions/:id/roster`, `GET /api/attendance/sessions/:id/flagged`, `POST /api/attendance/sessions/:id/records`, `PATCH /api/attendance/records/:id`.
+   - `POST /api/attendance/scan` takes `{ token, challenge, publicKey, signature, location: { latitude, longitude, accuracy } }`; the signature covers `scanPayload()` from `@attendly/shared`. Phones registered with the old `deviceId` need "Rivendos pajisjen" once. A refused scan answers 400 with `code: "SCAN_REJECTED"` and a `reason`.
+   - New professor endpoints: `GET /api/attendance/sessions/:id/roster`, `GET /api/attendance/sessions/:id/flagged`, `POST /api/attendance/sessions/:id/records`, `PATCH /api/attendance/records/:id`, `POST /api/attendance/records/:id/review`.
    - New admin endpoint: `POST /api/admin/users/:id/reset-device`.
    - New: `/api/justifications` (`GET /mine`, `POST /` as multipart with `recordId`, `reason` and an optional `document`, `GET /?status=PENDING|DECIDED`, `POST /:id/approve`, `POST /:id/reject`, `GET /:id/document`).
    - New: `/api/notifications` (`GET /`, `POST /:id/read`, `POST /read-all`, `PUT /preferences`).
@@ -428,11 +447,13 @@ All migrations keep the existing data. Phase 6 needed no database change.
 
 - Pending Microsoft/Google logins are kept in the server's memory, so this assumes **one backend instance**.
 - If `QR_SIGNING_SECRET` is empty, a new key is made at every start. That only means the projector shows a new code after a restart.
-- Codes cannot be typed by hand any more. A student whose camera does not work must be marked by the professor.
+- Students can only scan with the camera: the box for typing the code was removed, because a code is easy to forward as text. When a camera does not work, the professor marks the student by hand.
 - Two codes in a row stop a forwarded photo, **not a live video call**: a friend who streams the screen can still be scanned from elsewhere. Location and the second check make that harder.
 - The second check is announced only on the professor's screen and the floating window; phones get no notification. If only slides are shown without the floating window, students will not see it.
+- A scan made for the second check is never sent to review: one that would normally need it (for example a borderline location) still counts as confirmed.
+- The "unusual scans" setting does not control the review queue: a risky scan goes to "Për shqyrtim" at every level, also on Relaxed.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
-- **GPS can be faked** with a location-spoofing app, and **the device id can be cleared** (private window, cleared browser data). The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
+- **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
 - A student who changes phone must ask the admin to reset the device before scanning again.
 - Justification documents are stored in the database (max 5 MB each), which is simple and keeps access behind the API. Many large files would call for file storage instead.
@@ -442,6 +463,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - The heatmap reads a session's start hour in the **server's time zone**, so the server must run in the university's time zone (Europe/Belgrade).
 - A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
 - The charts have no dark theme, like the rest of the app.
+- A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
+- Scan challenges are also kept in memory: a restart forgets the open ones, and the student scans again.
 - The `EventHub` lives in the server's memory, so live events also assume **one backend instance** (several would need e.g. PostgreSQL LISTEN/NOTIFY or Redis).
 - An open event stream stays open after the 15-minute login token expires; it is checked when it opens and when it reconnects.
 - The first 2FA setup of an admin happens right after the password step, so whoever knows the admin's password **before** that first login could set it up. Admins should log in and set up 2FA as soon as their account is created.
