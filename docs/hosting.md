@@ -42,6 +42,19 @@ PUBLIC_URL=https://attendly.tail50e101.ts.net
 
 3. Do "Reset the demo data". The public DNS record can take 10 minutes the first time.
 
+## Sign in with Google / Microsoft
+
+Optional. Without keys the buttons are hidden.
+
+1. Register a web application at Google and/or Microsoft with these redirect addresses:
+   - `https://attendly.tail50e101.ts.net/api/auth/google/callback`
+   - `https://attendly.tail50e101.ts.net/api/auth/microsoft/callback`
+2. Add the keys to `.env` in the root: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`.
+3. `docker compose up -d`
+4. As the admin, give a user the email of the real account. The first login links the two.
+
+Always start this login from the public address, not from `localhost:8080`: the provider sends the browser back to `PUBLIC_URL`.
+
 ## Try scanning again
 
 Clears the test scans and the test students' phones and passkeys, and gives both DEV101 test sessions (rooms A1 and B2) two new hours. Passwords and 2FA stay, so the site can stay public:

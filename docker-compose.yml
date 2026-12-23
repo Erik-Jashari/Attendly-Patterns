@@ -34,6 +34,14 @@ services:
       TRUST_PROXY: uniquelocal
       MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-ADMIN}
       SMTP_HOST: ${SMTP_HOST:-}
+      # "Sign in with Microsoft / Google": without an id and a secret the button is hidden.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_ALLOWED_DOMAINS: ${GOOGLE_ALLOWED_DOMAINS:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT: ${MICROSOFT_TENANT:-common}
+      MICROSOFT_ALLOWED_TENANTS: ${MICROSOFT_ALLOWED_TENANTS:-}
     volumes:
       - secrets:/app/secrets
     restart: unless-stopped
