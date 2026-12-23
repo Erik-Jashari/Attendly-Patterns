@@ -166,6 +166,57 @@ export class SessionsRepository {
     return this.#db.room.findUnique({ where: { id } });
   }
 
+  // ---------- scanning rules of a course ----------
+
+  /** The courses a professor teaches, each with its saved rules (null if never changed). */
+  findTaughtCourses(professorId) {
+    return this.#db.course.findMany({
+      where: { professors: { some: { id: professorId } } },
+      orderBy: { code: 'asc' },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        requireLocation: true,
+        lateAfterMinutes: true,
+        security: { select: { level: true, overrides: true } },
+      },
+    });
+  }
+
+  /** @returns {{id, code, requireLocation, professors: {id}[], security: {level, overrides} | null} | null} */
+  findCourseSecurity(courseId) {
+    return this.#db.course.findUnique({
+      where: { id: courseId },
+      select: {
+        id: true,
+        code: true,
+        requireLocation: true,
+        professors: { select: { id: true } },
+        security: { select: { level: true, overrides: true } },
+      },
+    });
+  }
+
+  saveCourseSecurity(courseId, level, overrides) {
+    return this.#db.courseSecurity.upsert({
+      where: { courseId },
+      create: { courseId, level, overrides },
+      update: { level, overrides },
+    });
+  }
+
+  // ---------- second check ----------
+
+  /** A second scan by the same student changes nothing. */
+  saveSecondCheck(sessionId, studentId) {
+    return this.#db.secondCheckConfirmation.createMany({ data: [{ sessionId, studentId }], skipDuplicates: true });
+  }
+
+  findSecondChecks(sessionId) {
+    return this.#db.secondCheckConfirmation.findMany({ where: { sessionId }, select: { studentId: true } });
+  }
+
   findSemester(id) {
     return this.#db.semester.findUnique({ where: { id } });
   }

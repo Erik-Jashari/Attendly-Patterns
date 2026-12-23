@@ -27,8 +27,11 @@ const NOTE_MAX = 300;
  *
  * `sessions` is the ISessionsService of the sessions module, injected by app.js. Expected contract:
  *  - validateToken(value) -> ClassSession, throws an error named 'InvalidTokenError'
+ *                            (its reason is SCAN_CLOSED when scanning time is over)
  *  - getSession(id)       -> ClassSession, throws NotFoundError
- *  - ClassSession: { id, courseId, professorId, status, startTime: Date, lateAfterMinutes, room }
+ *  - confirmSecondCheck(sessionId, studentId) -> boolean
+ *  - ClassSession: { id, courseId, professorId, status, startTime: Date, lateAfterMinutes, room,
+ *                    security, isScanWindowOpen(now), isSecondCheckRunning(now) }
  */
 export class AttendanceService extends IAttendanceService {
   #repository;
@@ -61,9 +64,11 @@ export class AttendanceService extends IAttendanceService {
   }
 
   /**
-   * Pre: the QR token is valid and its session open; every ScanRule passes.
-   * Post: one PRESENT/LATE record for (session, student). Whatever the outcome, the attempt is
-   * written to the scan log (with location, device and IP), so the professor can see cheating.
+   * Pre: the QR token is valid and its session open; every ScanRule passes; scanning time is not
+   * over (during the second check, students who are already marked may still scan).
+   * Post: one PRESENT/LATE record for (session, student); during the second check the student is
+   * also confirmed. Whatever the outcome, the attempt is written to the scan log (with location,
+   * device and IP), so the professor can see cheating.
    */
   async scan(tokenValue, studentId, { location = null, deviceId = null, ip = null } = {}) {
     const deviceHash = deviceId ? AttendanceService.hashDevice(deviceId) : null;
@@ -72,7 +77,16 @@ export class AttendanceService extends IAttendanceService {
       const session = await this.#sessionForToken(tokenValue);
       attempt.sessionId = session.id;
       const scannedAt = this.#now();
-      await this.#validator.validate(new ScanContext({ studentId, session, scannedAt, location, deviceHash, ip }));
+      const secondCheck = session.isSecondCheckRunning(scannedAt);
+      await this.#validator.validate(
+        new ScanContext({ studentId, session, scannedAt, location, deviceHash, ip, secondCheck }),
+      );
+
+      if (secondCheck) {
+        const existing = await this.#repository.findBySessionAndStudent(session.id, studentId);
+        if (existing) return await this.#confirmPresence(existing);
+      }
+      if (!session.isScanWindowOpen(scannedAt)) throw new ScanRejectedError(ScanRejectReason.SCAN_CLOSED);
 
       const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
       const record = await this.#repository.create({
@@ -84,6 +98,8 @@ export class AttendanceService extends IAttendanceService {
       });
       if (!record) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
       this.#publish(session.id, SessionEventType.ATTENDANCE, { studentId, status: record.status });
+      // Arrived during the check: the first scan confirms presence too.
+      if (secondCheck) await this.#sessions.confirmSecondCheck(session.id, studentId);
       return record;
     } catch (err) {
       attempt.error = err;
@@ -239,8 +255,18 @@ export class AttendanceService extends IAttendanceService {
       return await this.#sessions.validateToken(tokenValue);
     } catch (err) {
       if (err.name !== 'InvalidTokenError') throw err;
-      throw new ScanRejectedError(ScanRejectReason.INVALID_TOKEN);
+      const closed = err.reason === ScanRejectReason.SCAN_CLOSED;
+      throw new ScanRejectedError(closed ? ScanRejectReason.SCAN_CLOSED : ScanRejectReason.INVALID_TOKEN);
     }
+  }
+
+  /** A second scan during the second check: the record stays as it is, the confirmation is noted. */
+  async #confirmPresence(record) {
+    if (record.status !== AttendanceStatus.PRESENT && record.status !== AttendanceStatus.LATE) {
+      throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
+    }
+    await this.#sessions.confirmSecondCheck(record.sessionId, record.studentId);
+    return { ...record, secondCheck: true };
   }
 
   /** Live event for the session's open pages; a publisher failure never breaks the operation. */

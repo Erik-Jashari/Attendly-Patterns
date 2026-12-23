@@ -39,6 +39,8 @@ const ACTION_TEXT = {
   'session.timetable.save': 'Ruajti një orë në orar',
   'session.timetable.delete': 'Fshiu një orë nga orari',
   'session.timetable.generate': 'Gjeneroi seancat e semestrit',
+  'session.security.save': 'Ndryshoi rregullat e skanimit të një lënde',
+  'session.second_check': 'Nisi kontrollin e dytë',
 
   'attendance.mark': 'Shënoi prezencën me dorë',
   'attendance.change': 'Ndryshoi një prezencë',

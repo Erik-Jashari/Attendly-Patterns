@@ -63,6 +63,7 @@ model User {
   markedRecords     AttendanceRecord[] @relation("MarkedRecords") // records a professor set by hand
   device            Device?
   scanAttempts      ScanAttempt[]
+  secondChecks      SecondCheckConfirmation[]
 
   reviewedJustifications Justification[]      @relation("ReviewedJustifications")
   justifications         Justification[]      @relation("StudentJustifications")
@@ -162,6 +163,7 @@ model Course {
   sessions       ClassSession[]
   timetable      TimetableSlot[]
   justifications Justification[]
+  security       CourseSecurity?
 
   @@index([semesterId])
 }
@@ -258,6 +260,8 @@ model ClassSession {
   openedAt         DateTime?
   closedAt         DateTime?
   cancelReason     String?
+  security         Json? // the security settings the session was opened with (SecurityPolicyFactory)
+  secondCheckAt    DateTime? // when the surprise second check starts (or started)
 
   course            Course             @relation(fields: [courseId], references: [id])
   professor         User               @relation(fields: [professorId], references: [id])
@@ -266,6 +270,7 @@ model ClassSession {
   tokens            QrToken[]
   attendanceRecords AttendanceRecord[]
   scanAttempts      ScanAttempt[]
+  secondChecks      SecondCheckConfirmation[]
 
   @@unique([timetableSlotId, date]) // generating the timetable twice never creates a session twice
   @@index([courseId, date])
@@ -283,6 +288,35 @@ model QrToken {
   session ClassSession @relation(fields: [sessionId], references: [id])
 
   @@index([sessionId, createdAt])
+}
+
+enum SecurityLevel {
+  RELAXED
+  STANDARD
+  STRICT
+}
+
+/// sessions module: the security level a professor chose for a course. No row = the default level.
+/// Each session copies the resulting settings when it opens (ClassSession.security).
+model CourseSecurity {
+  courseId  String        @id
+  level     SecurityLevel @default(STANDARD)
+  overrides Json          @default("{}") // single settings changed from the level
+  updatedAt DateTime      @updatedAt
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+}
+
+/// sessions module: a student who was still in the room at the second check of a session.
+model SecondCheckConfirmation {
+  sessionId   String
+  studentId   String
+  confirmedAt DateTime @default(now())
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student User         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, studentId])
 }
 
 // ---------------------------------------------------------------------------

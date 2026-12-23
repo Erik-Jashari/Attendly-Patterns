@@ -8,6 +8,7 @@ import { InvalidTokenError } from '../src/business/sessions/InvalidTokenError.js
 import { ISessionsService } from '../src/business/sessions/ISessionsService.js';
 import { QrToken } from '../src/business/sessions/QrToken.js';
 import { QrTokenFactory } from '../src/business/sessions/QrTokenFactory.js';
+import { SecurityPolicyFactory } from '../src/business/sessions/SecurityPolicyFactory.js';
 import { SessionCancelledListener } from '../src/business/sessions/SessionCancelledListener.js';
 import { SessionClosedListener } from '../src/business/sessions/SessionClosedListener.js';
 import { SessionScheduler } from '../src/business/sessions/SessionScheduler.js';
@@ -157,6 +158,11 @@ test('interfaces: every operation throws Not implemented', () => {
     'generateFromTimetable',
     'addSessionCancelledListener',
     'getOwnSession',
+    'startSecondCheck',
+    'getSecondCheck',
+    'confirmSecondCheck',
+    'getCourseSecurities',
+    'saveCourseSecurity',
   ];
   const service = new ISessionsService();
   for (const op of operations) assert.throws(() => service[op](), /Not implemented/);
@@ -292,14 +298,50 @@ class FakeSessionsRepository {
     const token = this.tokens.find((t) => t.value === value);
     return token ? { ...token, session: this.sessions.get(token.sessionId) } : null;
   }
+
+  // The course 'k1' with its scanning rules: Relaxed with 30 s codes unless a test changes them.
+  securities = new Map([
+    [
+      'k1',
+      {
+        id: 'k1',
+        code: 'DEV101',
+        name: 'Lënda testuese',
+        requireLocation: false,
+        lateAfterMinutes: 15,
+        professors: [{ id: 'p1' }],
+        security: { level: 'RELAXED', overrides: { codeSeconds: 30 } },
+      },
+    ],
+  ]);
+  async findCourseSecurity(courseId) {
+    return this.securities.get(courseId) ?? null;
+  }
+  async findTaughtCourses(professorId) {
+    return [...this.securities.values()].filter((c) => c.professors.some((p) => p.id === professorId));
+  }
+  async saveCourseSecurity(courseId, level, overrides) {
+    this.securities.get(courseId).security = { level, overrides };
+  }
+  confirmations = [];
+  async saveSecondCheck(sessionId, studentId) {
+    if (!this.confirmations.some((c) => c.sessionId === sessionId && c.studentId === studentId)) {
+      this.confirmations.push({ sessionId, studentId });
+    }
+  }
+  async findSecondChecks(sessionId) {
+    return this.confirmations.filter((c) => c.sessionId === sessionId);
+  }
 }
 
 /** Service with a fake repository and a clock the test can move: `clock.now = ...`. */
-function setupService({ at = T0, events = null } = {}) {
+function setupService({ at = T0, events = null, level = null, overrides = {}, random = (min) => min } = {}) {
   const clock = { now: at };
   const now = () => clock.now;
   const repository = new FakeSessionsRepository();
-  const service = new SessionsService({ repository, tokenFactory: new QrTokenFactory(SECRET, now), events, now });
+  if (level) repository.securities.get('k1').security = { level, overrides };
+  const tokenFactory = new QrTokenFactory(SECRET, now);
+  const service = new SessionsService({ repository, tokenFactory, events, now, random });
   return { service, repository, clock };
 }
 
@@ -442,21 +484,21 @@ test('getCurrentToken: only for an OPEN session', async () => {
   assert.equal(repository.tokens.length, 0);
 });
 
-test('validateToken: returns the session up to 30 + 5 s, then InvalidTokenError', async () => {
+test('validateToken: returns the session up to 30 + 3 s, then InvalidTokenError', async () => {
   const { service, repository, clock } = setupService();
   repository.addSession();
   await service.openSession('s1', 'p1');
   const { value } = await service.getCurrentToken('s1');
 
-  clock.now = secondsAfter(T0, 34);
+  clock.now = secondsAfter(T0, 32);
   const session = await service.validateToken(value);
   assert.ok(session instanceof ClassSession);
   assert.equal(session.id, 's1');
   assert.equal(session.startTime, START); // what attendance uses for PRESENT / LATE
 
-  clock.now = secondsAfter(T0, 35);
+  clock.now = secondsAfter(T0, 33);
   await service.validateToken(value);
-  clock.now = secondsAfter(T0, 36);
+  clock.now = secondsAfter(T0, 34);
   await assert.rejects(service.validateToken(value), { name: 'InvalidTokenError' });
 });
 
@@ -1030,7 +1072,7 @@ test('live events: open publishes STATE and the first TOKEN; a rotation publishe
   assert.deepEqual(events.events.at(-1), {
     topic: 'session:s1',
     type: 'token',
-    data: { value: second.value, expiresAt: second.expiresAt() },
+    data: { value: second.value, expiresAt: second.expiresAt(), seconds: 30 },
   });
 });
 
@@ -1067,4 +1109,214 @@ test('getCurrentToken with a professor: only the session\'s own professor; getOw
   assert.equal((await service.getOwnSession('s1', 'p1')).id, 's1');
   await assert.rejects(service.getOwnSession('s1', 'p2'), { name: 'ForbiddenError' });
   await assert.rejects(service.getOwnSession('missing', 'p1'), { name: 'NotFoundError' });
+});
+
+// ---------- security levels ----------
+
+const course = { lateAfterMinutes: 15 };
+
+test('SecurityPolicyFactory: the three levels; nothing chosen means Standard', () => {
+  const factory = new SecurityPolicyFactory();
+  const pick = (level) => {
+    const p = factory.create(level ? { level } : {}, course);
+    return [p.level, p.codeSeconds, p.twoCodes, p.scanMinutes, p.lateAfterMinutes, p.location, p.secondCheck, p.unusualScans];
+  };
+  assert.deepEqual(pick('RELAXED'), ['RELAXED', 10, false, 0, 15, false, false, 'SAVE']);
+  assert.deepEqual(pick(null), ['STANDARD', 5, true, 0, 15, true, false, 'LIST']);
+  assert.deepEqual(pick('STRICT'), ['STRICT', 5, true, 20, 10, true, true, 'LIST']); // "I decide" is not built yet
+  const strict = factory.create({ level: 'STRICT' }, course);
+  assert.equal(strict.campusNetwork, false); // checks that are not built stay off
+  assert.equal(strict.custom, false);
+  assert.ok(Object.isFrozen(strict));
+});
+
+test('SecurityPolicyFactory: a changed setting makes it custom; the admin\'s location rule wins', () => {
+  const factory = new SecurityPolicyFactory();
+  const custom = factory.create({ level: 'STANDARD', overrides: { codeSeconds: 10, lateAfterMinutes: 5 } }, course);
+  assert.deepEqual([custom.custom, custom.codeSeconds, custom.lateAfterMinutes], [true, 10, 5]);
+  const required = factory.create({ level: 'RELAXED' }, { ...course, requireLocation: true });
+  assert.deepEqual([required.location, required.custom], [true, false]);
+});
+
+test('SecurityPolicyFactory.cleanOverrides: only built settings with allowed values are saved', () => {
+  const factory = new SecurityPolicyFactory();
+  assert.deepEqual(factory.cleanOverrides('STANDARD', { codeSeconds: 10, twoCodes: true }), { codeSeconds: 10 });
+  assert.deepEqual(factory.cleanOverrides('STRICT', { secondCheck: false }), { secondCheck: false });
+  for (const [level, overrides] of [
+    ['HARD', {}],
+    ['STANDARD', { colour: true }],
+    ['STANDARD', { codeSeconds: 7 }],
+    ['STANDARD', { twoCodes: 'no' }],
+    ['RELAXED', { campusNetwork: true }],
+    ['STANDARD', { unusualScans: 'DECIDE' }],
+  ]) {
+    assert.throws(() => factory.cleanOverrides(level, overrides), { name: 'InvalidInputError' }, JSON.stringify(overrides));
+  }
+});
+
+test('openSession: the session keeps the settings it was opened with; the code lives that long', async () => {
+  const { service, repository } = setupService({ level: 'STRICT' });
+  repository.addSession({ lateAfterMinutes: 15 });
+  const session = await service.openSession('s1', 'p1');
+  assert.equal(session.security.level, 'STRICT');
+  assert.equal(session.lateAfterMinutes, 10);
+  assert.equal(repository.sessions.get('s1').lateAfterMinutes, 10);
+  assert.equal(repository.tokens[0].lifetime, 5);
+
+  // Changing the course afterwards does not touch the running session.
+  repository.securities.get('k1').security = { level: 'RELAXED', overrides: {} };
+  assert.equal((await service.getSession('s1')).security.level, 'STRICT');
+  assert.equal((await service.getCurrentToken('s1')).lifetime, 5);
+});
+
+test('a course nobody configured is opened with Standard', async () => {
+  const { service, repository } = setupService();
+  repository.securities.get('k1').security = null;
+  repository.addSession();
+  const session = await service.openSession('s1', 'p1');
+  assert.deepEqual([session.security.level, session.security.twoCodes], ['STANDARD', true]);
+});
+
+/** An open Standard session (5 s codes, two in a row) and the first `count` codes of its screen. */
+async function screenCodes(count, options = {}) {
+  const setup = setupService({ level: 'STANDARD', ...options });
+  setup.repository.addSession();
+  await setup.service.openSession('s1', 'p1');
+  const codes = [await setup.service.getCurrentToken('s1')];
+  for (let n = 1; n < count; n++) {
+    setup.clock.now = secondsAfter(T0, n * 5.25);
+    codes.push(await setup.service.getCurrentToken('s1'));
+  }
+  return { ...setup, codes };
+}
+
+test('two codes in a row: the QR text is marked and two consecutive codes are accepted', async () => {
+  const { service, codes, clock } = await screenCodes(2);
+  assert.equal(codes[0].qrText(), `${codes[0].value}~2`);
+  const [a, b] = codes.map((c) => c.value);
+  assert.equal((await service.validateToken(`${a}~${b}`)).id, 's1');
+  assert.equal((await service.validateToken(`${b}~${a}`)).id, 's1'); // the order sent does not matter
+  clock.now = secondsAfter(T0, 5.25 + 5 + 3.1); // the second code is past its lifetime and grace
+  await assert.rejects(service.validateToken(`${a}~${b}`), { name: 'InvalidTokenError' });
+});
+
+test('two codes in a row: one code, the same code twice, or codes with a gap are refused', async () => {
+  const { service, codes } = await screenCodes(3);
+  const [a, b, c] = codes.map((code) => code.value);
+  for (const value of [c, `${c}~${c}`, `${a}~${c}`, `${b}~forged`, `${a}~${b}~${c}`, `${b}~`]) {
+    await assert.rejects(service.validateToken(value), { name: 'InvalidTokenError' }, value);
+  }
+  assert.equal((await service.validateToken(`${b}~${c}`)).id, 's1');
+});
+
+test('two screens asking at the same moment get the same new code', async () => {
+  const { service, repository, clock } = await screenCodes(1);
+  clock.now = secondsAfter(T0, 6);
+  const [a, b] = await Promise.all([service.getCurrentToken('s1'), service.getCurrentToken('s1', 'p1')]);
+  assert.equal(a.value, b.value);
+  assert.equal(repository.tokens.length, 2);
+});
+
+test('scan window: after 20 minutes of a Strict class a valid code says scanning is closed', async () => {
+  const { service, repository, clock } = setupService({ level: 'STRICT', overrides: { secondCheck: false } });
+  repository.addSession();
+  await service.openSession('s1', 'p1'); // opened at 09:05, five minutes after the start
+  const pairAt = async (minutes) => {
+    clock.now = secondsAfter(START, minutes * 60);
+    const first = await service.getCurrentToken('s1');
+    clock.now = secondsAfter(clock.now, 5.25);
+    return `${first.value}~${(await service.getCurrentToken('s1')).value}`;
+  };
+  const inTime = await pairAt(24); // 09:05 + 20 min = 09:25
+  assert.equal((await service.validateToken(inTime)).id, 's1');
+  const late = await pairAt(26);
+  await assert.rejects(service.validateToken(late), { name: 'InvalidTokenError', reason: 'SCAN_CLOSED' });
+});
+
+// ---------- second check ----------
+
+test('second check: a random moment is chosen at opening, only for levels that have it', async () => {
+  const strict = setupService({ level: 'STRICT' });
+  strict.repository.addSession();
+  const session = await strict.service.openSession('s1', 'p1');
+  // 85 minutes are left at 09:05; the test's "random" picks the earliest, 35 % of them.
+  assert.deepEqual(session.secondCheckAt, secondsAfter(T0, 85 * 60 * 0.35));
+
+  const standard = setupService({ level: 'STANDARD' });
+  standard.repository.addSession();
+  assert.equal((await standard.service.openSession('s1', 'p1')).secondCheckAt, null);
+
+  const short = setupService({ level: 'STRICT' });
+  short.repository.addSession({ endTime: secondsAfter(T0, 8 * 60) });
+  assert.equal((await short.service.openSession('s1', 'p1')).secondCheckAt, null);
+});
+
+test('second check: the professor starts it early, students are confirmed once, and it ends after 3 min', async () => {
+  const events = new RecordingPublisher();
+  const { service, repository, clock } = setupService({ level: 'STRICT', events });
+  repository.addSession();
+  await service.openSession('s1', 'p1');
+  assert.equal(await service.confirmSecondCheck('s1', 'st1'), false); // not running yet
+
+  await assert.rejects(service.startSecondCheck('s1', 'p2'), { name: 'ForbiddenError' });
+  const started = await service.startSecondCheck('s1', 'p1');
+  assert.equal(started.secondCheckAt, T0);
+  await assert.rejects(service.startSecondCheck('s1', 'p1'), { name: 'InvalidStateError' });
+  assert.equal(events.events.at(-1).data.secondCheckAt, T0);
+
+  assert.equal(await service.confirmSecondCheck('s1', 'st1'), true);
+  assert.equal(await service.confirmSecondCheck('s1', 'st1'), true);
+  assert.deepEqual(await service.getSecondCheck('s1', 'p1'), { studentIds: ['st1'] });
+  assert.deepEqual(events.events.at(-1), { topic: 'session:s1', type: 'second-check', data: { studentId: 'st1' } });
+
+  clock.now = secondsAfter(T0, 3 * 60 + 1);
+  assert.equal(await service.confirmSecondCheck('s1', 'st2'), false);
+});
+
+test('second check: a level without it cannot start one', async () => {
+  const { service } = await openedService();
+  await assert.rejects(service.startSecondCheck('s1', 'p1'), { name: 'InvalidStateError' });
+});
+
+test('second check: the code stays valid after the scan window while it runs', async () => {
+  // The random moment is picked late, so the professor can start the check first.
+  const { service, repository, clock } = setupService({ level: 'STRICT', random: (_min, max) => max });
+  repository.addSession();
+  await service.openSession('s1', 'p1');
+  clock.now = secondsAfter(T0, 40 * 60);
+  await service.startSecondCheck('s1', 'p1');
+  const first = await service.getCurrentToken('s1');
+  clock.now = secondsAfter(clock.now, 5.25);
+  const second = await service.getCurrentToken('s1');
+  assert.equal((await service.validateToken(`${first.value}~${second.value}`)).id, 's1');
+});
+
+// ---------- scanning rules of a course ----------
+
+test('course rules: listed for the professor, saved by them or an admin, audited, applied next time', async () => {
+  const entries = [];
+  const repository = new FakeSessionsRepository();
+  const service = new SessionsService({
+    repository,
+    tokenFactory: new QrTokenFactory(SECRET, () => T0),
+    audit: { record: async (entry) => entries.push(entry) },
+    now: () => T0,
+  });
+  repository.securities.get('k1').security = null;
+  assert.deepEqual(await service.getCourseSecurities('p1'), [
+    { courseId: 'k1', courseCode: 'DEV101', courseName: 'Lënda testuese', level: 'STANDARD', overrides: {}, lateAfterMinutes: 15, locationRequired: false },
+  ]);
+  assert.deepEqual(await service.getCourseSecurities('p2'), []);
+
+  const saved = await service.saveCourseSecurity(PROFESSOR, 'k1', { level: 'STRICT', overrides: { codeSeconds: 10 } });
+  assert.deepEqual(saved, { courseId: 'k1', level: 'STRICT', overrides: { codeSeconds: 10 } });
+  await service.saveCourseSecurity(ADMIN, 'k1', { level: 'RELAXED' });
+  assert.deepEqual(repository.securities.get('k1').security, { level: 'RELAXED', overrides: {} });
+  assert.deepEqual(entries.map((e) => [e.action, e.entityType, e.entityId]), [
+    ['session.security.save', 'Course', 'k1'],
+    ['session.security.save', 'Course', 'k1'],
+  ]);
+
+  await assert.rejects(service.saveCourseSecurity({ id: 'p2', role: 'PROFESSOR' }, 'k1', { level: 'RELAXED' }), { name: 'ForbiddenError' });
+  await assert.rejects(service.saveCourseSecurity(PROFESSOR, 'none', { level: 'RELAXED' }), { name: 'NotFoundError' });
 });

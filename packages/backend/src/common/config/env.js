@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
+import { loadSecret } from './secrets.js';
 
 /**
  * @param {string} name
@@ -55,7 +56,7 @@ const publicUrl = (process.env.PUBLIC_URL ?? 'http://localhost:5173').replace(/\
 export const env = Object.freeze({
   databaseUrl: required('DATABASE_URL'),
   port: Number(process.env.PORT ?? 3000),
-  jwtSecret: required('JWT_SECRET'),
+  jwtSecret: loadSecret('JWT_SECRET') ?? required('JWT_SECRET'),
   isProduction: process.env.NODE_ENV === 'production',
 
   /**
@@ -63,7 +64,7 @@ export const env = Object.freeze({
    * QR tokens live 30 s, so a new key after a restart only means the projector shows a new code.
    * Set it when more than one backend instance runs, so they all accept each other's codes.
    */
-  qrSigningSecret: process.env.QR_SIGNING_SECRET || randomBytes(32).toString('base64url'),
+  qrSigningSecret: loadSecret('QR_SIGNING_SECRET') ?? randomBytes(32).toString('base64url'),
 
   publicUrl,
   /** Cookies get the Secure flag when the app is served over HTTPS. */

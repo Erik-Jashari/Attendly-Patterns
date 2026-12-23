@@ -77,9 +77,52 @@
   color: var(--ubt-navy);
   font-weight: 500;
 }
-.ps-manual {
-  margin: 10px 0 0;
+.ps-rules {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
   font-size: 14px;
+}
+
+/* ---------- second check ---------- */
+.ps-check-banner {
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-weight: 700;
+  font-size: 18px;
+}
+.ps-check {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.ps-attendees .ps-check-missing {
+  max-height: 160px;
+}
+/* "Save only" for unusual scans: they stay in the log but are not listed. */
+.ps-hide-flagged .la-flagged {
+  display: none;
+}
+
+/* ---------- floating window (a separate, small browser window) ---------- */
+.ps-float {
+  padding: 10px;
+  text-align: center;
+}
+.ps-float .ps-qr-code svg {
+  width: min(86vw, 66vh);
+}
+.ps-float .ps-progress {
+  width: min(86vw, 66vh);
+  margin-block: 10px 8px;
+}
+.ps-float .ps-check-banner {
+  font-size: 15px;
+  padding: 6px 8px;
 }
 
 /* Full screen on the projector: only the QR panel, as large as possible. */
@@ -109,6 +152,12 @@
 }
 .ps-qr:fullscreen .ps-countdown {
   font-size: 20px;
+}
+.ps-qr:fullscreen .ps-check-banner {
+  font-size: 30px;
+}
+.ps-qr:fullscreen .ps-float-button {
+  display: none;
 }
 
 /* ---------- projector view: QR and the live "12 / 40" counter side by side ---------- */

@@ -16,14 +16,16 @@ export class ScanContext {
    * @param {ScanLocation | null} [data.location] null when the student did not share it
    * @param {string | null} [data.deviceHash] hash of the browser's persistent device id
    * @param {string | null} [data.ip]
+   * @param {boolean} [data.secondCheck] the session's second check is running
    */
-  constructor({ studentId, session, scannedAt, location = null, deviceHash = null, ip = null }) {
+  constructor({ studentId, session, scannedAt, location = null, deviceHash = null, ip = null, secondCheck = false }) {
     this.studentId = studentId;
     this.session = session;
     this.scannedAt = scannedAt;
     this.location = location ? Object.freeze({ ...location }) : null;
     this.deviceHash = deviceHash;
     this.ip = ip;
+    this.secondCheck = secondCheck;
     Object.freeze(this);
   }
 }

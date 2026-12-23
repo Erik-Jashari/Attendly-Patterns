@@ -41,6 +41,8 @@ export const AuditAction = Object.freeze({
   TIMETABLE_SLOT_SAVED: 'session.timetable.save',
   TIMETABLE_SLOT_DELETED: 'session.timetable.delete',
   TIMETABLE_GENERATED: 'session.timetable.generate',
+  SECURITY_SAVED: 'session.security.save',
+  SECOND_CHECK_STARTED: 'session.second_check',
 
   ATTENDANCE_MARKED: 'attendance.mark',
   ATTENDANCE_CHANGED: 'attendance.change',

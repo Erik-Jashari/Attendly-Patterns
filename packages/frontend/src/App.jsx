@@ -16,6 +16,7 @@ import MyJustificationsPage from './modules/justifications/MyJustificationsPage.
 import MyAttendancePage from './modules/reports/MyAttendancePage.jsx';
 import AdminTimetablePage from './modules/sessions/AdminTimetablePage.jsx';
 import ProfessorSessionPage from './modules/sessions/ProfessorSessionPage.jsx';
+import SecuritySettingsPage from './modules/sessions/SecuritySettingsPage.jsx';
 
 // The chart pages load on first use, so the scan page on a phone does not download the chart library.
 const ReportsPage = lazy(() => import('./modules/reports/ReportsPage.jsx'));
@@ -35,6 +36,7 @@ const PAGES = {
     { id: AppPage.SESSIONS, label: 'Seancat', Page: ProfessorSessionPage },
     { id: AppPage.JUSTIFICATIONS, label: 'Arsyetimet', Page: JustificationsInboxPage },
     { id: AppPage.REPORTS, label: 'Raportet', Page: ReportsPage },
+    { label: 'Rregullat e skanimit', Page: SecuritySettingsPage },
   ],
   [UserRole.ADMIN]: [
     { label: 'Universiteti', Page: UniversityOverviewPage },

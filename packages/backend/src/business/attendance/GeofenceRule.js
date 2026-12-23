@@ -5,12 +5,13 @@ import { ScanRule } from './ScanRule.js';
 const EARTH_RADIUS_METERS = 6_371_000;
 
 /**
- * The scan must come from inside the session's room, for courses with "require location".
+ * The scan must come from inside the session's room, for courses with "require location" and for
+ * sessions whose security level checks the location.
  * Allowed distance = room radius + the phone's accuracy (at most 100 m): a phone that knows its
  * position only to ±40 m may be up to 40 m further away than the radius.
  *
- * Skipped when the course does not require location, or the room has no position set (nothing to
- * compare with). GPS can be spoofed: this raises the cost of cheating, it does not prevent it.
+ * Skipped when neither asks for location, or the room has no position set (nothing to compare
+ * with). GPS can be spoofed: this raises the cost of cheating, it does not prevent it.
  */
 export class GeofenceRule extends ScanRule {
   #repository;
@@ -24,7 +25,7 @@ export class GeofenceRule extends ScanRule {
   async check({ session, location }) {
     const room = session.room;
     if (room?.latitude == null || room?.longitude == null) return;
-    if (!(await this.#repository.requiresLocation(session.courseId))) return;
+    if (!session.security?.location && !(await this.#repository.requiresLocation(session.courseId))) return;
 
     if (!location) throw new ScanRejectedError(ScanRejectReason.LOCATION_REQUIRED);
     if (!(location.accuracy <= MAX_LOCATION_ACCURACY_METERS)) {

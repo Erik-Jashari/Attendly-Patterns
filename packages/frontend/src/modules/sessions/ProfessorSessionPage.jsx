@@ -1,9 +1,13 @@
-import { SessionEventType, SessionStatus } from '@attendly/shared';
+import { SECURITY_LEVELS, SessionEventType, SessionStatus } from '@attendly/shared';
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import LiveAttendanceList from '../attendance/LiveAttendanceList.jsx';
+import { canFloat, openFloatingWindow } from './floating-window.js';
 import './ProfessorSessionPage.css';
+import { formatCountdown, secondCheckPhase, useNow } from './second-check.js';
+import SecondCheckPanel from './SecondCheckPanel.jsx';
 import {
   cancelSession,
   closeSession,
@@ -11,9 +15,6 @@ import {
   getMySessions,
   openSession,
 } from './sessions-api.js';
-
-/** Lifetime of a code (QrTokenFactory.LIFETIME_SECONDS on the server); only used to draw the progress bar. */
-const QR_LIFETIME_S = 30;
 
 /** How much one click on "+15 min" extends a session. */
 const EXTEND_MINUTES = 15;
@@ -63,19 +64,52 @@ function StatusBadge({ status }) {
   return <span className={STATUS_BADGE[status]}>{STATUS_TEXT[status]}</span>;
 }
 
+/** When scanning closes, or null for the whole class (the rule of ClassSession.scanClosesAt()). */
+function scanClosesAt({ security, startTime, openedAt }) {
+  if (!security?.scanMinutes) return null;
+  const from = Math.max(Date.parse(startTime), Date.parse(openedAt ?? startTime));
+  return from + security.scanMinutes * 60_000;
+}
+
+function QrImage({ value }) {
+  return (
+    <div className="ps-qr-code">
+      <QRCodeSVG value={value} size={420} marginSize={2} bgColor="#ffffff" fgColor="#000000" title="Kodi QR i seancës" />
+    </div>
+  );
+}
+
+/** The bar that empties until the next code. */
+function CodeProgress({ secondsLeft, seconds }) {
+  return (
+    <div
+      className="ps-progress"
+      role="progressbar"
+      aria-label="Koha deri te kodi i ri"
+      aria-valuemin={0}
+      aria-valuemax={seconds}
+      aria-valuenow={secondsLeft}
+    >
+      <div className="ps-progress-bar" style={{ width: `${(secondsLeft / seconds) * 100}%` }} />
+    </div>
+  );
+}
+
 /**
  * Shows the current QR code of an OPEN session, for the students in the room to scan.
  * The codes arrive live (Server-Sent Events): the server pushes each new code the moment it is
- * valid. When the session is closed (also automatically at its end time) or extended, it calls
- * onChange so the page reloads the list.
+ * valid. When the session is closed (also automatically at its end time), extended or its second
+ * check is started, it calls onChange so the page reloads the list.
  * "Projektor" puts only this panel on the whole screen, with a large live counter.
+ * "Dritare lundruese" shows the code in a small window that stays on top of e.g. PowerPoint.
  */
 function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
   const sessionId = session.id;
   const panelRef = useRef(null);
   const [token, setToken] = useState(null);
   const [error, setError] = useState(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [floating, setFloating] = useState(null); // the floating window while it is open
+  const now = useNow();
 
   useSessionEvents(sessionId, {
     onEvent: (type, data) => {
@@ -83,19 +117,18 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
         setToken(data);
         setError(null);
       } else if (type === SessionEventType.STATE) {
-        // Closed (by hand or automatically) or extended: the list must show it.
-        const extended = Date.parse(data.endTime) !== Date.parse(session.endTime);
-        if (data.status !== SessionStatus.OPEN || extended) onChange();
+        // Closed (by hand or automatically), extended or second check started: the list must show it.
+        const changed =
+          Date.parse(data.endTime) !== Date.parse(session.endTime) ||
+          (data.secondCheckAt ?? null) !== (session.secondCheckAt ?? null);
+        if (data.status !== SessionStatus.OPEN || changed) onChange();
       }
     },
     onError: (message) => setError(message),
   });
 
-  // Ticks once a second, only for the countdown text.
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  // Closing the session (this panel disappears) closes the floating window too.
+  useEffect(() => () => floating?.close(), [floating]);
 
   /** Shows only the QR panel on the whole screen (for the projector); a second click, or Esc, leaves it. */
   function toggleFullscreen() {
@@ -103,11 +136,31 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
     else panelRef.current?.requestFullscreen?.();
   }
 
+  async function toggleFloating() {
+    if (floating) return floating.close(); // its 'pagehide' clears the state
+    try {
+      const opened = await openFloatingWindow();
+      opened.addEventListener('pagehide', () => setFloating(null), { once: true });
+      setFloating(opened);
+    } catch {
+      setError('Dritarja lundruese nuk mund të hapet.');
+    }
+  }
+
+  const seconds = token?.seconds ?? 30;
   const secondsLeft = token
-    ? Math.min(QR_LIFETIME_S, Math.max(0, Math.ceil((Date.parse(token.expiresAt) - now) / 1000)))
+    ? Math.min(seconds, Math.max(0, Math.ceil((Date.parse(token.expiresAt) - now) / 1000)))
     : 0;
-  const percentLeft = Math.min(100, (secondsLeft / QR_LIFETIME_S) * 100);
   const total = session.enrolledCount;
+  const counted = total !== null && total !== undefined;
+  const level = SECURITY_LEVELS.find((l) => l.value === session.security?.level);
+  const closesAt = scanClosesAt(session);
+  const check = secondCheckPhase(session.secondCheckAt, now);
+  const checkBanner = check.phase === 'running' && (
+    <p className="ps-check-banner" role="status">
+      Kontrolli i dytë: skanoni përsëri kodin ({formatCountdown(check.secondsLeft)})
+    </p>
+  );
 
   return (
     <section className="card ps-qr" ref={panelRef} aria-label="Kodi QR i seancës së hapur">
@@ -119,6 +172,19 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
           <div className="muted">
             Salla {session.room?.name ?? '—'} · {formatTime(session.startTime)} – {formatTime(session.endTime)}
           </div>
+          <div className="ps-rules">
+            {level && (
+              <span className="badge badge-info">
+                {level.label}
+                {session.security.custom && ' · e ndryshuar'}
+              </span>
+            )}
+            {closesAt !== null && (
+              <span className="muted">
+                {now <= closesAt ? `Skanimi mbyllet në ${formatTime(closesAt)}` : 'Skanimi u mbyll: shënoni vetë vonesat.'}
+              </span>
+            )}
+          </div>
         </div>
         <div className="ps-qr-buttons">
           <button type="button" className="btn-secondary" disabled={busy} onClick={onExtend}>
@@ -127,51 +193,51 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
           <button type="button" className="btn-secondary" onClick={toggleFullscreen}>
             Projektor
           </button>
+          {canFloat() && session.security?.floatingWindow !== false && (
+            <button type="button" className="btn-secondary ps-float-button" onClick={toggleFloating}>
+              {floating ? 'Mbyll dritaren' : 'Dritare lundruese'}
+            </button>
+          )}
         </div>
       </div>
 
       {error && <p className="alert alert-error">{error}</p>}
       {!token && !error && <p className="muted ps-empty">Duke ngarkuar kodin QR…</p>}
+      {checkBanner}
 
       {token && (
         <>
           <div className="ps-projector">
-            <div className="ps-qr-code">
-              <QRCodeSVG
-                value={token.value}
-                size={420}
-                marginSize={2}
-                bgColor="#ffffff"
-                fgColor="#000000"
-                title="Kodi QR i seancës"
-              />
-            </div>
+            <QrImage value={token.value} />
             <div className="ps-counter" aria-live="polite">
               <span className="ps-counter-value">
                 {markedCount ?? 0}
-                {total !== null && total !== undefined && <small> / {total}</small>}
+                {counted && <small> / {total}</small>}
               </span>
               <span className="ps-counter-label">të shënuar</span>
             </div>
           </div>
-          <div
-            className="ps-progress"
-            role="progressbar"
-            aria-label="Koha deri te kodi i ri"
-            aria-valuemin={0}
-            aria-valuemax={QR_LIFETIME_S}
-            aria-valuenow={secondsLeft}
-          >
-            <div className="ps-progress-bar" style={{ width: `${percentLeft}%` }} />
-          </div>
+          <CodeProgress secondsLeft={secondsLeft} seconds={seconds} />
           <p className="ps-countdown">
             {secondsLeft > 0 ? `Kodi ndërrohet pas ${secondsLeft} s` : 'Duke ndërruar kodin…'}
           </p>
-          <p className="muted ps-manual">
-            Kodi për futje me dorë: <code>{token.value}</code>
-          </p>
         </>
       )}
+
+      {floating &&
+        token &&
+        createPortal(
+          <div className="ps-float">
+            {checkBanner}
+            <QrImage value={token.value} />
+            <CodeProgress secondsLeft={secondsLeft} seconds={seconds} />
+            <p>
+              <strong>{session.courseCode}</strong> · {markedCount ?? 0}
+              {counted && ` / ${total}`} të shënuar
+            </p>
+          </div>,
+          floating.document.body,
+        )}
     </section>
   );
 }
@@ -228,13 +294,21 @@ function SessionCard({ session, busy, reviewing, onOpen, onClose, onExtend, onCa
         )}
       </div>
       {reviewing && (
-        <div className="ps-review">
+        <div className={`ps-review ${flaggedClass(session)}`}>
+          {checkRan(session) && <SecondCheckPanel session={session} />}
           <LiveAttendanceList key={`review-${session.id}`} sessionId={session.id} />
         </div>
       )}
     </li>
   );
 }
+
+/** Courses that only save unusual scans (Relaxed) do not show the list of suspicious attempts. */
+const flaggedClass = (session) => (session.security?.unusualScans === 'SAVE' ? 'ps-hide-flagged' : '');
+
+/** A closed session whose second check started before it closed. */
+const checkRan = ({ secondCheckAt, closedAt }) =>
+  Boolean(secondCheckAt && closedAt && Date.parse(secondCheckAt) <= Date.parse(closedAt));
 
 /** The professor's page: today's sessions with their buttons, and the QR code of the open one. */
 export default function ProfessorSessionPage() {
@@ -322,7 +396,10 @@ export default function ProfessorSessionPage() {
             onChange={reload}
             onExtend={() => handleExtend(openOne)}
           />
-          <aside className="card ps-attendees" aria-label="Studentët e shënuar">
+          <aside className={`card ps-attendees ${flaggedClass(openOne)}`} aria-label="Studentët e shënuar">
+            {openOne.security?.secondCheck && (
+              <SecondCheckPanel key={`check-${openOne.id}`} session={openOne} onStarted={reload} />
+            )}
             <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} onCountChange={setMarkedCount} />
           </aside>
         </div>

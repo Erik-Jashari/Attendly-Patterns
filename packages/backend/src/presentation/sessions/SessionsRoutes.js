@@ -24,6 +24,9 @@ export class SessionsRoutes {
     // Fixed paths before '/:id', otherwise 'mine' or 'timetable' would be taken as an id.
     router.get('/mine', professor, controller.listMine);
 
+    router.get('/security', professor, controller.listSecurities);
+    router.put('/security/:courseId', staff, validateBody(SessionsSchemas.courseSecurity), controller.saveSecurity);
+
     router.get('/timetable', admin, validateQuery(SessionsSchemas.timetableQuery), controller.listTimetable);
     router.post('/timetable', admin, validateBody(SessionsSchemas.slot), controller.createSlot);
     router.post('/timetable/generate', admin, validateBody(SessionsSchemas.generate), controller.generate);
@@ -40,6 +43,8 @@ export class SessionsRoutes {
     router.post('/:id/extend', professor, validateBody(SessionsSchemas.extend), controller.extend);
     router.get('/:id/qr', professor, controller.currentQr);
     router.get('/:id/events', professor, controller.events);
+    router.get('/:id/second-check', professor, controller.secondCheck);
+    router.post('/:id/second-check', professor, controller.startSecondCheck);
     return router;
   }
 }

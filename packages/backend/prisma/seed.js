@@ -1,6 +1,7 @@
 /* global process, console */
 // Development data for manual testing. Safe to run again: it resets the test session.
 // Every account logs in as <id>@attendly.test with the password below.
+import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { Database } from '../src/common/database/prisma.client.js';
 
@@ -70,6 +71,15 @@ await db.course.upsert({
   update: { ...course, professors },
 });
 
+// Scanning rules of DEV101: Standard (5 s codes, two in a row) with location off, so a scan
+// works from anywhere. The professor changes them under "Rregullat e skanimit".
+const security = { level: 'STANDARD', overrides: { location: false } };
+await db.courseSecurity.upsert({
+  where: { courseId: course.id },
+  create: { courseId: course.id, ...security },
+  update: security,
+});
+
 for (const studentId of ['dev-student', 'dev-student-2', 'dev-student-3']) {
   await db.enrollment.upsert({
     where: { studentId_courseId: { studentId, courseId: course.id } },
@@ -84,6 +94,7 @@ await db.justification.deleteMany({ where: { record: { sessionId } } });
 await db.attendanceRecord.deleteMany({ where: { sessionId } });
 await db.scanAttempt.deleteMany({ where: { sessionId } });
 await db.qrToken.deleteMany({ where: { sessionId } });
+await db.secondCheckConfirmation.deleteMany({ where: { sessionId } });
 // The test students' phones: the next scan registers them again (anti-fraud device binding).
 await db.device.deleteMany({ where: { studentId: { in: ['dev-student', 'dev-student-2', 'dev-student-3'] } } });
 
@@ -103,6 +114,8 @@ await upsert('classSession', {
   openedAt: null,
   closedAt: null,
   cancelReason: null,
+  security: Prisma.DbNull,
+  secondCheckAt: null,
 });
 
 // A weekly timetable for DEV101 (Monday and Wednesday). The admin page "Orari" generates

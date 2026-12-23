@@ -1,4 +1,15 @@
-import { SessionEventType, SessionStatus, UserRole, sessionTopic } from '@attendly/shared';
+import { randomInt } from 'node:crypto';
+import {
+  DEFAULT_SECURITY_LEVEL,
+  SECOND_CHECK_MINUTES,
+  ScanCode,
+  ScanRejectMessages,
+  ScanRejectReason,
+  SessionEventType,
+  SessionStatus,
+  UserRole,
+  sessionTopic,
+} from '@attendly/shared';
 import {
   ForbiddenError,
   InvalidInputError,
@@ -10,6 +21,7 @@ import { ClassSession } from './ClassSession.js';
 import { InvalidTokenError } from './InvalidTokenError.js';
 import { ISessionsService } from './ISessionsService.js';
 import { QrToken } from './QrToken.js';
+import { SecurityPolicyFactory } from './SecurityPolicyFactory.js';
 import { TimetableSessionFactory } from './TimetableSessionFactory.js';
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -24,15 +36,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export class SessionsService extends ISessionsService {
   /** Extra seconds a token is still accepted after it expires (network delay of a last-second scan). */
-  static GRACE_SECONDS = 5;
+  static GRACE_SECONDS = 3;
   static MIN_EXTEND_MINUTES = 5;
   static MAX_EXTEND_MINUTES = 120;
 
   #repository;
   #tokenFactory;
   #sessionFactory;
+  #policyFactory;
   #audit;
   #now;
+  #random;
+  /** The code lookup in progress per session id, shared by everyone who asks at the same moment. */
+  #pendingTokens = new Map();
   /** Live events for the professor's open pages (EventHub); null = nobody listens. */
   #events;
   /** Observers (re-registered by app.js at every start). */
@@ -44,26 +60,33 @@ export class SessionsService extends ISessionsService {
    * @param {import('../../data/sessions/SessionsRepository.js').SessionsRepository} deps.repository
    * @param {import('./QrTokenFactory.js').QrTokenFactory} deps.tokenFactory
    * @param {TimetableSessionFactory} [deps.sessionFactory]
+   * @param {SecurityPolicyFactory} [deps.policyFactory]
    * @param {import('../audit/AuditService.js').AuditService | null} [deps.audit]
    * @param {{ publish(topic: string, type: string, data: object): unknown } | null} [deps.events]
    *   publisher of live events (EventHub in app.js)
    * @param {() => Date} [deps.now] clock, replaceable in tests
+   * @param {(min: number, max: number) => number} [deps.random] picks the moment of the second
+   *   check, replaceable in tests
    */
   constructor({
     repository,
     tokenFactory,
     sessionFactory = new TimetableSessionFactory(),
+    policyFactory = new SecurityPolicyFactory(),
     audit = null,
     events = null,
     now = () => new Date(),
+    random = randomInt,
   }) {
     super();
     this.#repository = repository;
     this.#tokenFactory = tokenFactory;
     this.#sessionFactory = sessionFactory;
+    this.#policyFactory = policyFactory;
     this.#audit = audit;
     this.#events = events;
     this.#now = now;
+    this.#random = random;
   }
 
   // ---------- one session ----------
@@ -80,15 +103,22 @@ export class SessionsService extends ISessionsService {
     const session = await this.#loadOwnSession(sessionId, professorId);
     const now = this.#now();
     const next = session.state.open(session, now);
+    // The course's scanning rules as they are now; changing them later affects only later sessions.
+    const security = await this.#policyFor(session);
+    const changes = {
+      openedAt: now,
+      security,
+      lateAfterMinutes: security.lateAfterMinutes,
+      secondCheckAt: security.secondCheck ? this.#secondCheckTime(now, session.endTime) : null,
+    };
     // Compare-and-set: if someone else opened it in the meantime, only one call wins.
-    const opened = await this.#repository.updateStatusIf(sessionId, session.status, next, { openedAt: now });
+    const opened = await this.#repository.updateStatusIf(sessionId, session.status, next, changes);
     if (!opened) throw new InvalidStateError('Seanca është hapur ose mbyllur tashmë.');
 
-    const token = this.#tokenFactory.create(sessionId);
-    await this.#repository.saveToken(sessionId, token.value, token.createdAt, token.lifetime);
-    this.#publish(sessionId, SessionEventType.STATE, { status: next, endTime: session.endTime });
-    this.#publishToken(token);
-    return session.with({ status: next, openedAt: now });
+    const result = session.with({ status: next, ...changes });
+    this.#publishState(result);
+    await this.#createToken(result);
+    return result;
   }
 
   async closeSession(sessionId, professorId) {
@@ -114,7 +144,7 @@ export class SessionsService extends ISessionsService {
 
     const result = session.with({ status: next, cancelReason: text });
     await this.#record(actor, AuditAction.SESSION_CANCELLED, sessionId, { reason: text });
-    this.#publish(sessionId, SessionEventType.STATE, { status: next, endTime: session.endTime });
+    this.#publishState(result);
     await this.#notify(this.#cancelledListeners, 'onSessionCancelled', result);
     return result;
   }
@@ -130,41 +160,113 @@ export class SessionsService extends ISessionsService {
     const changed = await this.#repository.updateIf(sessionId, session.status, { endTime });
     if (!changed) throw new InvalidStateError('Seanca ndryshoi ndërkohë. Rifreskoni faqen.');
     await this.#record({ id: professorId }, AuditAction.SESSION_EXTENDED, sessionId, { minutes });
-    this.#publish(sessionId, SessionEventType.STATE, { status: session.status, endTime });
-    return session.with({ endTime });
+    const result = session.with({ endTime });
+    this.#publishState(result);
+    return result;
   }
 
   async getCurrentToken(sessionId, professorId = null) {
     const session = professorId ? await this.#loadOwnSession(sessionId, professorId) : await this.#loadSession(sessionId);
     if (!session.isOpen()) throw new InvalidStateError('Seanca nuk është e hapur.');
 
-    // Rotation uses grace 0: the new code is shown as soon as the old one expires.
-    const latest = await this.#repository.findLatestToken(sessionId);
-    if (latest) {
-      const token = QrToken.fromRecord(latest);
-      if (token.isValidAt(this.#now(), 0)) return token;
+    // Two open screens asking at once must get the same code, or "two in a row" would fail.
+    let pending = this.#pendingTokens.get(sessionId);
+    if (!pending) {
+      pending = this.#latestOrNewToken(session).finally(() => this.#pendingTokens.delete(sessionId));
+      this.#pendingTokens.set(sessionId, pending);
     }
-    // Old tokens are kept (not deleted): a scan of the previous code is still accepted during the grace.
-    const token = this.#tokenFactory.create(sessionId);
-    const saved = await this.#repository.saveToken(sessionId, token.value, token.createdAt, token.lifetime);
-    const current = QrToken.fromRecord(saved);
-    this.#publishToken(current);
-    return current;
+    return pending;
   }
 
   async validateToken(value) {
-    // Every failure throws the same error, so a forged token reveals nothing.
+    // Every failure of a code throws the same error, so a forged token reveals nothing.
     // A value without a valid signature never reaches the database.
-    if (!this.#tokenFactory.isAuthentic(value)) throw new InvalidTokenError();
-    const row = await this.#repository.findTokenByValue(value);
-    if (!row) throw new InvalidTokenError();
-
-    const token = QrToken.fromRecord(row);
-    const session = ClassSession.fromRecord(row.session);
-    if (!token.isValidAt(this.#now(), SessionsService.GRACE_SECONDS) || !session.isOpen()) {
+    const codes = ScanCode.split(value);
+    if (codes.length < 1 || codes.length > 2 || !codes.every((code) => this.#tokenFactory.isAuthentic(code))) {
       throw new InvalidTokenError();
     }
+    const rows = [];
+    for (const code of codes) {
+      const row = await this.#repository.findTokenByValue(code);
+      if (!row) throw new InvalidTokenError();
+      rows.push(row);
+    }
+    rows.sort((a, b) => a.createdAt - b.createdAt);
+
+    // The newest code must still be valid; an older one only shows that the phone saw the screen before.
+    const newest = rows.at(-1);
+    const session = ClassSession.fromRecord(newest.session);
+    const now = this.#now();
+    if (!QrToken.fromRecord(newest).isValidAt(now, SessionsService.GRACE_SECONDS) || !session.isOpen()) {
+      throw new InvalidTokenError();
+    }
+    if (session.security?.twoCodes && !SessionsService.#inARow(rows)) throw new InvalidTokenError();
+    if (!session.isScanWindowOpen(now) && !session.isSecondCheckRunning(now)) {
+      throw new InvalidTokenError(ScanRejectMessages[ScanRejectReason.SCAN_CLOSED], ScanRejectReason.SCAN_CLOSED);
+    }
     return session;
+  }
+
+  // ---------- second check ----------
+
+  async startSecondCheck(sessionId, professorId) {
+    const session = await this.#loadOwnSession(sessionId, professorId);
+    if (!session.isOpen()) throw new InvalidStateError('Seanca nuk është e hapur.');
+    if (!session.security?.secondCheck) {
+      throw new InvalidStateError('Kontrolli i dytë nuk është i ndezur për këtë seancë.');
+    }
+    const now = this.#now();
+    if (session.secondCheckAt && session.secondCheckAt <= now) {
+      throw new InvalidStateError('Kontrolli i dytë ka filluar tashmë.');
+    }
+    const changed = await this.#repository.updateIf(sessionId, session.status, { secondCheckAt: now });
+    if (!changed) throw new InvalidStateError('Seanca ndryshoi ndërkohë. Rifreskoni faqen.');
+    await this.#record({ id: professorId }, AuditAction.SECOND_CHECK_STARTED, sessionId, {});
+    const result = session.with({ secondCheckAt: now });
+    this.#publishState(result);
+    return result;
+  }
+
+  async getSecondCheck(sessionId, professorId) {
+    await this.#loadOwnSession(sessionId, professorId);
+    const rows = await this.#repository.findSecondChecks(sessionId);
+    return { studentIds: rows.map((row) => row.studentId) };
+  }
+
+  async confirmSecondCheck(sessionId, studentId) {
+    const session = await this.#loadSession(sessionId);
+    if (!session.isOpen() || !session.isSecondCheckRunning(this.#now())) return false;
+    await this.#repository.saveSecondCheck(sessionId, studentId);
+    this.#publish(sessionId, SessionEventType.SECOND_CHECK, { studentId });
+    return true;
+  }
+
+  // ---------- scanning rules of a course ----------
+
+  async getCourseSecurities(professorId) {
+    const courses = await this.#repository.findTaughtCourses(professorId);
+    return courses.map((course) => ({
+      courseId: course.id,
+      courseCode: course.code,
+      courseName: course.name,
+      level: course.security?.level ?? DEFAULT_SECURITY_LEVEL,
+      overrides: course.security?.overrides ?? {},
+      lateAfterMinutes: course.lateAfterMinutes,
+      locationRequired: course.requireLocation,
+    }));
+  }
+
+  async saveCourseSecurity(actor, courseId, { level, overrides = {} }) {
+    const course = await this.#repository.findCourseSecurity(courseId);
+    if (!course) throw new NotFoundError('Lënda nuk u gjet.');
+    if (actor.role !== UserRole.ADMIN && !course.professors.some((p) => p.id === actor.id)) {
+      throw new ForbiddenError('Nuk e jepni këtë lëndë.');
+    }
+    const clean = this.#policyFactory.cleanOverrides(level, overrides);
+    if (course.requireLocation) delete clean.location; // the admin's rule; nothing to save
+    await this.#repository.saveCourseSecurity(courseId, level, clean);
+    await this.#record(actor, AuditAction.SECURITY_SAVED, courseId, { course: course.code, level, ...clean }, 'Course');
+    return { courseId, level, overrides: clean };
   }
 
   // ---------- lists ----------
@@ -299,6 +401,59 @@ export class SessionsService extends ISessionsService {
     return session;
   }
 
+  async #latestOrNewToken(session) {
+    // Rotation uses grace 0: the new code is shown as soon as the old one expires.
+    const latest = await this.#repository.findLatestToken(session.id);
+    if (latest) {
+      const token = QrToken.fromRecord(latest, { pair: session.security?.twoCodes });
+      if (token.isValidAt(this.#now(), 0)) return token;
+    }
+    return this.#createToken(session);
+  }
+
+  /**
+   * Creates, saves and publishes the next code of an open session. Old codes are kept (not
+   * deleted): a scan of the previous one is still accepted during the grace.
+   */
+  async #createToken({ id, security }) {
+    const token = this.#tokenFactory.create(id, security?.codeSeconds);
+    const saved = await this.#repository.saveToken(id, token.value, token.createdAt, token.lifetime);
+    const current = QrToken.fromRecord(saved, { pair: security?.twoCodes });
+    this.#publish(id, SessionEventType.TOKEN, {
+      value: current.qrText(),
+      expiresAt: current.expiresAt(),
+      seconds: current.lifetime,
+    });
+    return current;
+  }
+
+  /** Two different codes of one session, the second made right after the first expired. */
+  static #inARow(rows) {
+    if (rows.length !== 2) return false;
+    const [first, second] = rows.map((row) => QrToken.fromRecord(row));
+    const gap = second.createdAt.getTime() - first.expiresAt().getTime();
+    return first.sessionId === second.sessionId && gap >= 0 && gap <= first.lifetime * 1000;
+  }
+
+  /** The settings the session runs with, from what the professor chose for the course. */
+  async #policyFor(session) {
+    const course = await this.#repository.findCourseSecurity(session.courseId);
+    return this.#policyFactory.create(course?.security ?? {}, {
+      lateAfterMinutes: session.lateAfterMinutes,
+      requireLocation: course?.requireLocation ?? false,
+    });
+  }
+
+  /** A random moment in the middle of what is left of the lesson; null if too little is left. */
+  #secondCheckTime(now, endTime) {
+    const check = SECOND_CHECK_MINUTES * 60_000;
+    const left = endTime.getTime() - now.getTime();
+    if (left < 3 * check) return null;
+    const earliest = Math.floor(left * 0.35);
+    const latest = Math.floor(Math.min(left * 0.85, left - check));
+    return new Date(now.getTime() + this.#random(earliest, latest));
+  }
+
   /** The course, which the professor must teach. */
   async #loadCourseFor(courseId, professorId) {
     const course = await this.#repository.findCourse(courseId);
@@ -360,7 +515,7 @@ export class SessionsService extends ISessionsService {
     const next = session.state.close(session);
     const closed = await this.#repository.updateStatusIf(session.id, session.status, next, { closedAt: this.#now() });
     if (closed) {
-      this.#publish(session.id, SessionEventType.STATE, { status: SessionStatus.CLOSED, endTime: session.endTime });
+      this.#publishState(session.with({ status: SessionStatus.CLOSED }));
       await this.#notify(this.#closedListeners, 'onSessionClosed', session.id);
     }
     return closed;
@@ -375,9 +530,9 @@ export class SessionsService extends ISessionsService {
     }
   }
 
-  /** @param {QrToken} token */
-  #publishToken(token) {
-    this.#publish(token.sessionId, SessionEventType.TOKEN, { value: token.value, expiresAt: token.expiresAt() });
+  /** @param {ClassSession} session */
+  #publishState({ id, status, endTime, secondCheckAt }) {
+    this.#publish(id, SessionEventType.STATE, { status, endTime, secondCheckAt });
   }
 
   #addListener(list, listener, method) {
@@ -399,11 +554,11 @@ export class SessionsService extends ISessionsService {
     }
   }
 
-  #record(actor, action, entityId, details) {
+  #record(actor, action, entityId, details, entityType = null) {
     return this.#audit?.record({
       action,
       actorId: actor.id,
-      entityType: action.startsWith('session.timetable') ? 'TimetableSlot' : 'ClassSession',
+      entityType: entityType ?? (action.startsWith('session.timetable') ? 'TimetableSlot' : 'ClassSession'),
       entityId,
       details,
       ip: actor.ip ?? null,

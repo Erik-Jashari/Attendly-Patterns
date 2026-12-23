@@ -58,8 +58,9 @@ export class SessionEventStream {
     this.#unsubscribe = this.#hub.subscribe(sessionTopic(this.#session.id), (event) => this.#onEvent(event));
     this.#heartbeat = setInterval(() => this.#write(': ping\n\n'), HEARTBEAT_MS);
 
-    this.#send(SessionEventType.STATE, { status: this.#session.status, endTime: this.#session.endTime });
-    if (this.#session.status === SessionStatus.OPEN) await this.#refreshToken();
+    const { status, endTime, secondCheckAt } = this.#session;
+    this.#send(SessionEventType.STATE, { status, endTime, secondCheckAt });
+    if (status === SessionStatus.OPEN) await this.#refreshToken();
   }
 
   /** Called when the browser goes away. Safe to call twice. */
@@ -87,9 +88,10 @@ export class SessionEventStream {
     try {
       const token = await this.#service.getCurrentToken(this.#session.id, this.#professorId);
       // A NEW token was already published through the hub (and sent by #onEvent); a still valid one is sent here.
-      if (token.value !== this.#lastToken) {
-        this.#lastToken = token.value;
-        this.#send(SessionEventType.TOKEN, { value: token.value, expiresAt: token.expiresAt() });
+      const value = token.qrText();
+      if (value !== this.#lastToken) {
+        this.#lastToken = value;
+        this.#send(SessionEventType.TOKEN, { value, expiresAt: token.expiresAt(), seconds: token.lifetime });
       }
       this.#scheduleRefresh(token.expiresAt());
     } catch (err) {

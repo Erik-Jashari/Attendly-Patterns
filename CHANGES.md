@@ -15,6 +15,7 @@ This file is updated after each phase of the work.
 | 5 | Justifications and notifications | ✅ Done |
 | 6 | Reports: Excel export, trends, at-risk students | ✅ Done |
 | 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
+| 8 | Sessions: security levels, faster codes, floating QR, second check | ✅ Done |
 
 ---
 
@@ -295,6 +296,59 @@ The last phase makes the professor's screen **live** without polling, protects s
 
 ---
 
+## Phase 8: Scanning security levels
+
+A professor now decides **how strict** a course's scanning is, under the new tab **"Rregullat e skanimit"**.
+
+### Three levels and an "Advanced" list
+
+| | Relaxed | Standard (default) | Strict |
+|---|---|---|---|
+| The code changes every | 10 s | 5 s | 5 s |
+| Two codes in a row | no | yes | yes |
+| Scanning stays open | the whole class | the whole class | 20 min |
+| "Late" after | course setting | course setting | 10 min |
+| Location checked | no | yes | yes |
+| Surprise second check | no | no | yes |
+| List of unusual scans | hidden | shown | shown |
+| Floating QR window | yes | yes | yes |
+
+- Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
+- Checks that are not built yet (campus network, Bluetooth, face/PIN, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- If the administrator requires location for a course, the professor cannot turn it off.
+- The rules are **copied onto the session when it opens**. A change applies from the next session.
+
+### Two codes in a row
+- The QR says that a second code is needed. The phone reads one, waits for the next and sends both.
+- The server accepts them only if they belong to the same session, were made one right after the other and the newer one is still valid. **One forwarded photo is no longer enough.**
+- The extra time a code is accepted after it expires went from 5 s to **3 s**.
+- The "type the code by hand" box on the scan page was removed: nobody can type a code that lives 5 seconds. The professor can still mark a student by hand.
+- The phone now reads its location **before** opening the camera, so no time is lost after the scan.
+
+### Scanning can close before the class ends
+After the set minutes the code no longer creates new records. The professor's page shows when this happens.
+
+### Floating QR window
+A small always-on-top window with the QR, so late students can scan while the slides are shown (Chrome and Edge, using Document Picture-in-Picture). It closes when the session closes.
+
+### Surprise second check
+- Attendly picks a random moment between 35% and 85% of the remaining lesson (none if less than 9 minutes are left). The professor can also start it with **"Nise tani"**.
+- For 3 minutes the professor's page and the floating window ask the students to scan again. The page then shows **who did not**.
+- It never changes attendance by itself: the professor decides.
+
+### Main classes
+- Sessions: `SecurityPolicyFactory`, `SessionsService` (`startSecondCheck`, `getSecondCheck`, `confirmSecondCheck`, `getCourseSecurities`, `saveCourseSecurity`), `QrToken`, `QrTokenFactory`; frontend `SecuritySettingsPage`, `SecondCheckPanel`, `ScanCodeCollector`, `floating-window.js`, `second-check.js`.
+- Attendance: `AttendanceService.scan` handles the second check and the closed scan window; `DuplicateScanRule`, `GeofenceRule` and `ScanContext` were adjusted.
+- Shared: `ScanCode`, `SecurityLevel`, `SECURITY_LEVELS`, `SECURITY_SETTINGS`.
+- Saving the rules and starting the second check are in the audit log.
+
+### Docker secrets
+- `docker compose up` used to fail without a `.env`: the default QR secret was shorter than the code requires. The default login secret was also written in the repository.
+- Now neither has a default. Missing secrets are made at the first start and kept in the `secrets` volume (`SECRETS_DIR`, `common/config/secrets.js`), and in Docker or production the repository's example values are refused.
+- The server start was checked this way outside Docker; the containers themselves have still not been run.
+
+---
+
 ## Design patterns
 
 | Pattern | Where | Problem it solves |
@@ -307,6 +361,7 @@ The last phase makes the professor's screen **live** without polling, protects s
 | **State** | `SessionState` and its 4 subclasses | The rules for what a session may do live in one place per status |
 | **State** | `JustificationState` → `PendingState`, `ApprovedState`, `RejectedState` | Only a pending justification can be decided, checked in one place |
 | **Factory** | `QrTokenFactory`, `TimetableSessionFactory` | One place knows how signed QR codes and generated sessions are made |
+| **Factory** | `SecurityPolicyFactory` | One place turns a level plus changed settings into the rules a session runs with, and decides what a professor may change |
 | **Observer** | `SessionClosedListener`, `SessionCancelledListener` | Sessions tells attendance (absences) and notifications (students of a cancelled session) without importing them |
 | **Observer** | `JustificationObserver` → `NotificationObserver` | Justifications tells others when a justification is submitted or decided; who listens is chosen in `app.js` |
 | **Observer** | `AbsencesRecordedListener` → `AbsenceLimitWarner` | Attendance announces new absences without knowing reports; reports warns students near or over the limit |
@@ -333,6 +388,8 @@ The last phase makes the professor's screen **live** without polling, protects s
 | `20261219200000_justifications_notifications` | `Notification`; `User.emailNotifications`; `Justification` gets `reviewComment` and copies of `studentId`, `courseId`, `sessionId` (filled from the record for existing rows) |
 
 | `20261220100000_totp_replay_guard` | `User.totpLastStep` (the last accepted 2FA code, so it cannot be used twice) |
+
+| `20261223100000_sessions_security_levels` | `CourseSecurity` (level and changed settings per course), `SecondCheckConfirmation`; `ClassSession` gets `security` (the rules copied at opening) and `secondCheckAt` |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -362,13 +419,19 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Reports: `GET /api/reports/courses/:id/export` also accepts `format=xlsx`. New professor endpoints `GET /api/reports/courses/:id/trends` and `GET /api/reports/courses/:id/at-risk`; new admin endpoint `GET /api/reports/university`.
    - Login (`POST /api/auth/login`, `POST /api/auth/exchange`) may answer `{ mfaRequired, setup, mfaToken }` instead of a session. New: `POST /api/auth/mfa/setup`, `POST /api/auth/mfa`, `GET /api/auth/mfa`, `POST /api/auth/mfa/enroll`, `POST /api/auth/mfa/enroll/confirm`, `POST /api/auth/mfa/disable`, admin `POST /api/admin/users/:id/reset-mfa`.
    - New: `GET /api/sessions/:id/events` (Server-Sent Events) and the docs at `/api/docs`.
+   - Phase 8: run `npx prisma migrate deploy` in `packages/backend`, then `npm run db:generate` from the root. No new `.env` settings or packages.
+   - Phase 8: a course with no saved rules now runs on **Standard**: two 5-second codes, and location is checked when the room has a GPS position. Set the room positions correctly, or turn location off for the course. The seeded DEV101 has it off.
+   - Phase 8: new endpoints `GET /api/sessions/security`, `PUT /api/sessions/security/:courseId`, `GET` and `POST /api/sessions/:id/second-check`; the current QR answer now includes `seconds`; a scan may send two codes joined with `~`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 
 ## Known limitations
 
 - Pending Microsoft/Google logins are kept in the server's memory, so this assumes **one backend instance**.
 - If `QR_SIGNING_SECRET` is empty, a new key is made at every start. That only means the projector shows a new code after a restart.
-- The code students can type by hand is now 45 characters long (it includes the signature). Scanning is unaffected.
+- Codes cannot be typed by hand any more. A student whose camera does not work must be marked by the professor.
+- Two codes in a row stop a forwarded photo, **not a live video call**: a friend who streams the screen can still be scanned from elsewhere. Location and the second check make that harder.
+- The second check is announced only on the professor's screen and the floating window; phones get no notification. If only slides are shown without the floating window, students will not see it.
+- 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the device id can be cleared** (private window, cleared browser data). The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
 - A student who changes phone must ask the admin to reset the device before scanning again.

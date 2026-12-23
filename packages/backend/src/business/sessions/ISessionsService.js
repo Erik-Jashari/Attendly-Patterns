@@ -90,11 +90,69 @@ export class ISessionsService {
   /**
    * Tells attendance whether a scanned token is valid now, and for which session.
    * A value without a valid signature is rejected before the database is asked.
-   * @param {string} value the scanned token value
+   * A session with "two codes in a row" only accepts two consecutive codes joined together.
+   * @param {string} value the scanned token value, or two joined with ScanCode.join()
    * @returns {Promise<ClassSession>} the OPEN session the token belongs to (with its room)
-   * @throws InvalidTokenError (empty, forged, unknown, expired, or session not OPEN)
+   * @throws InvalidTokenError (empty, forged, unknown, expired, not in a row, or session not OPEN;
+   *   reason SCAN_CLOSED when scanning time is over)
    */
   validateToken(value) {
+    throw new Error('Not implemented');
+  }
+
+  // ---------- second check ----------
+
+  /**
+   * Starts the second check of an open session now instead of at its random moment.
+   * @param {string} sessionId
+   * @param {string} professorId the logged-in professor
+   * @returns {Promise<ClassSession>} the session with secondCheckAt = now
+   * @throws NotFoundError, ForbiddenError, InvalidStateError
+   */
+  startSecondCheck(sessionId, professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * @param {string} sessionId
+   * @param {string} professorId the logged-in professor
+   * @returns {Promise<{studentIds: string[]}>} the students who confirmed in the second check
+   * @throws NotFoundError, ForbiddenError
+   */
+  getSecondCheck(sessionId, professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Notes that a student scanned during the second check (called by attendance).
+   * @param {string} sessionId
+   * @param {string} studentId
+   * @returns {Promise<boolean>} false if no second check is running
+   * @throws NotFoundError
+   */
+  confirmSecondCheck(sessionId, studentId) {
+    throw new Error('Not implemented');
+  }
+
+  // ---------- scanning rules of a course ----------
+
+  /**
+   * @param {string} professorId
+   * @returns {Promise<object[]>} the professor's courses with their level and changed settings
+   */
+  getCourseSecurities(professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Saves a course's level and changed settings. They apply from the next session that opens.
+   * @param {Actor} actor a professor of the course, or an admin
+   * @param {string} courseId
+   * @param {{level: string, overrides?: object}} choice
+   * @returns {Promise<{courseId: string, level: string, overrides: object}>}
+   * @throws NotFoundError, ForbiddenError, InvalidInputError
+   */
+  saveCourseSecurity(actor, courseId, choice) {
     throw new Error('Not implemented');
   }
 

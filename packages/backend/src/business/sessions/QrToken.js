@@ -1,3 +1,5 @@
+import { ScanCode } from '@attendly/shared';
+
 /**
  * Domain class for the concept QrToken: the random value shown as a QR code.
  * Its state (valid / expired) is not stored: it is computed from the time.
@@ -10,19 +12,26 @@ export class QrToken {
    * @param {string} data.value
    * @param {Date} data.createdAt
    * @param {number} data.lifetime in seconds
+   * @param {boolean} [data.pair] the session needs two codes in a row (not stored with the token)
    */
-  constructor({ id, sessionId, value, createdAt, lifetime }) {
+  constructor({ id, sessionId, value, createdAt, lifetime, pair = false }) {
     this.id = id;
     this.sessionId = sessionId;
     this.value = value;
     this.createdAt = createdAt;
     this.lifetime = lifetime;
+    this.pair = pair;
     Object.freeze(this);
   }
 
   /** Builds a QrToken from a plain database record (TokenRecord). */
-  static fromRecord(row) {
-    return new QrToken(row);
+  static fromRecord(row, { pair = false } = {}) {
+    return new QrToken({ ...row, pair });
+  }
+
+  /** @returns {string} what the QR code of this token contains */
+  qrText() {
+    return ScanCode.toQr(this.value, this.pair);
   }
 
   /** @returns {Date} createdAt + lifetime */

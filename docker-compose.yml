@@ -25,14 +25,17 @@ services:
     environment:
       DATABASE_URL: postgresql://attendly:attendly@db:5432/attendly?schema=public
       PORT: 3000
-      # Change these two for anything beyond a local demo (any long random text).
-      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-text}
-      QR_SIGNING_SECRET: ${QR_SIGNING_SECRET:-change-me-too}
+      # Left empty, both are made at the first start and kept in the "secrets" volume.
+      JWT_SECRET: ${JWT_SECRET:-}
+      QR_SIGNING_SECRET: ${QR_SIGNING_SECRET:-}
+      SECRETS_DIR: /app/secrets
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       # nginx is a container on the private Docker network.
       TRUST_PROXY: uniquelocal
       MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-ADMIN}
       SMTP_HOST: ${SMTP_HOST:-}
+    volumes:
+      - secrets:/app/secrets
     restart: unless-stopped
 
   frontend:
@@ -47,3 +50,4 @@ services:
 
 volumes:
   db-data:
+  secrets:

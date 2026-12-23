@@ -85,16 +85,26 @@ class FakeAudit {
   async record(entry) { this.entries.push(entry); }
 }
 
-function setup({ at = minutesAfterStart(1), status = 'OPEN', room = ROOM, lateAfterMinutes = 15, events = null } = {}) {
+function setup({
+  at = minutesAfterStart(1), status = 'OPEN', room = ROOM, lateAfterMinutes = 15, events = null,
+  security = null, windowOpen = true, secondCheck = false,
+} = {}) {
   const repository = new FakeRepository();
   const audit = new FakeAudit();
-  const session = { id: 'c1', courseId: 'k1', professorId: 'p1', status, startTime: START, lateAfterMinutes, room };
+  const session = {
+    id: 'c1', courseId: 'k1', professorId: 'p1', status, startTime: START, lateAfterMinutes, room, security,
+    isScanWindowOpen: () => windowOpen,
+    isSecondCheckRunning: () => secondCheck,
+  };
+  const confirmed = [];
   const sessions = {
     async validateToken(value) {
       if (value === 'ok') return session;
-      throw Object.assign(new Error('bad'), { name: 'InvalidTokenError' });
+      const reason = value === 'closed' ? 'SCAN_CLOSED' : 'INVALID_TOKEN';
+      throw Object.assign(new Error('bad'), { name: 'InvalidTokenError', reason });
     },
     async getSession() { return session; },
+    async confirmSecondCheck(sessionId, studentId) { confirmed.push(studentId); return true; },
   };
   const validator = new ScanValidator([
     new ActiveStudentRule(repository),
@@ -104,7 +114,7 @@ function setup({ at = minutesAfterStart(1), status = 'OPEN', room = ROOM, lateAf
     new DeviceBindingRule(repository),
   ]);
   const service = new AttendanceService({ repository, sessions, validator, audit, events, now: () => at });
-  return { service, repository, audit };
+  return { service, repository, audit, confirmed };
 }
 
 /** A scan from inside the room, on the student's own phone. */
@@ -444,4 +454,48 @@ test('live events: closing a session publishes one ATTENDANCE with the number of
   await service.onSessionClosed('c1');
   await service.onSessionClosed('c1');
   assert.deepEqual(events.events.map((e) => e.data), [{ absences: 2 }]);
+});
+
+// ---------- security levels: scan window, second check, location by level ----------
+
+test('scanning time over: SCAN_CLOSED and nothing stored, also when the sessions module says so', async () => {
+  const { service, repository } = setup({ windowOpen: false });
+  await rejects(scanFrom(service, 's1'), 'SCAN_CLOSED');
+  await rejects(service.scan('closed', 's1'), 'SCAN_CLOSED');
+  assert.equal(repository.records.length, 0);
+});
+
+test('second check: a marked student scans again and is confirmed; the record is unchanged', async () => {
+  const { service, repository, confirmed } = setup({ secondCheck: true, windowOpen: false });
+  repository.records.push({ id: 'r1', sessionId: 'c1', studentId: 's1', status: 'LATE' });
+  const result = await scanFrom(service, 's1');
+  assert.deepEqual([result.status, result.secondCheck], ['LATE', true]);
+  assert.deepEqual(confirmed, ['s1']);
+  assert.equal(repository.records.length, 1);
+  assert.equal(repository.attempts[0].result, 'ACCEPTED');
+});
+
+test('second check: nobody new gets in after the scan window, and the other rules still apply', async () => {
+  const closed = setup({ secondCheck: true, windowOpen: false });
+  await rejects(scanFrom(closed.service, 's2'), 'SCAN_CLOSED');
+
+  const far = setup({ secondCheck: true });
+  far.repository.records.push({ id: 'r1', sessionId: 'c1', studentId: 's1', status: 'PRESENT' });
+  await rejects(scanFrom(far.service, 's1', { location: metersNorth(500) }), 'OUT_OF_RANGE');
+  assert.deepEqual(far.confirmed, []);
+});
+
+test('second check: a first scan during the check also confirms; an ABSENT record is not confirmed', async () => {
+  const { service, repository, confirmed } = setup({ secondCheck: true });
+  await scanFrom(service, 's1');
+  assert.deepEqual(confirmed, ['s1']);
+  repository.records.push({ id: 'r9', sessionId: 'c1', studentId: 's2', status: 'ABSENT' });
+  await rejects(scanFrom(service, 's2'), 'ALREADY_SCANNED');
+  assert.deepEqual(confirmed, ['s1']);
+});
+
+test('geofence: a security level with location checks it even if the course does not require it', async () => {
+  const { service, repository } = setup({ security: { location: true } });
+  repository.requireLocation = false;
+  await rejects(scanFrom(service, 's1', { location: null }), 'LOCATION_REQUIRED');
 });

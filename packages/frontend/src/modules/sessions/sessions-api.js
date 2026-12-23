@@ -35,6 +35,9 @@ const id = (value) => encodeURIComponent(value);
  * @property {'SCHEDULED' | 'OPEN' | 'CLOSED' | 'CANCELLED'} status
  * @property {string | null} cancelReason
  * @property {number | null} enrolledCount only in getMySessions
+ * @property {object | null} security the settings it was opened with (level, twoCodes, scanMinutes, …)
+ * @property {string | null} openedAt ISO
+ * @property {string | null} secondCheckAt ISO
  */
 
 // ---------- professor ----------
@@ -63,11 +66,31 @@ export function extendSession(sessionId, minutes) {
 }
 
 /**
- * The current QR token of an OPEN session (the server rotates it every 30 s).
- * @returns {Promise<{value: string, expiresAt: string}>}
+ * The current QR code of an OPEN session (the server changes it every 5, 10 or 30 s).
+ * @returns {Promise<{value: string, expiresAt: string, seconds: number}>}
  */
 export function getCurrentQr(sessionId) {
   return request('GET', `/${id(sessionId)}/qr`);
+}
+
+/** Starts the second check now instead of at its random moment. */
+export function startSecondCheck(sessionId) {
+  return request('POST', `/${id(sessionId)}/second-check`);
+}
+
+/** @returns {Promise<{studentIds: string[]}>} who confirmed in the second check */
+export function getSecondCheck(sessionId) {
+  return request('GET', `/${id(sessionId)}/second-check`);
+}
+
+/** The professor's courses with their scanning rules. */
+export function getCourseSecurities() {
+  return request('GET', '/security');
+}
+
+/** @param {{level: string, overrides: object}} choice */
+export function saveCourseSecurity(courseId, choice) {
+  return request('PUT', `/security/${id(courseId)}`, choice);
 }
 
 // ---------- admin ----------

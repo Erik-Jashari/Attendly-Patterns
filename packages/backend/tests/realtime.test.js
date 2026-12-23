@@ -81,7 +81,8 @@ function fakeSessions({ status = 'OPEN' } = {}) {
       if (session.status !== 'OPEN') throw new InvalidStateError('Seanca nuk është e hapur.');
       n += 1;
       const expires = new Date(Date.now() + 30_000);
-      return { value: `token-${n}`, expiresAt: () => expires };
+      const value = `token-${n}`;
+      return { value, qrText: () => value, lifetime: 30, expiresAt: () => expires };
     },
   };
 }

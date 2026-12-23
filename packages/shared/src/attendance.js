@@ -39,6 +39,7 @@ export const ScanRejectReason = Object.freeze({
   DEVICE_REQUIRED: 'DEVICE_REQUIRED',
   DEVICE_MISMATCH: 'DEVICE_MISMATCH',
   DEVICE_SHARED: 'DEVICE_SHARED',
+  SCAN_CLOSED: 'SCAN_CLOSED',
 });
 
 /** What the student sees when a scan is refused. */
@@ -55,6 +56,7 @@ export const ScanRejectMessages = Object.freeze({
   DEVICE_MISMATCH:
     'Llogaria juaj është e lidhur me një pajisje tjetër. Kërkojini administratorit ta rivendosë pajisjen.',
   DEVICE_SHARED: 'Kjo pajisje është e regjistruar për një student tjetër.',
+  SCAN_CLOSED: 'Skanimi për këtë seancë është mbyllur. Kërkojini profesorit t’ju shënojë.',
 });
 
 /** Short labels of the reasons, for the professor's list of flagged attempts. */
@@ -69,4 +71,5 @@ export const ScanRejectLabels = Object.freeze({
   DEVICE_REQUIRED: 'Pa pajisje',
   DEVICE_MISMATCH: 'Pajisje tjetër',
   DEVICE_SHARED: 'Pajisje e një studenti tjetër',
+  SCAN_CLOSED: 'Skanimi i mbyllur',
 });

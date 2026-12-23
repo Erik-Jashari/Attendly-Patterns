@@ -1,3 +1,4 @@
+import { SecurityLevel } from '@attendly/shared';
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth/auth-guard.js';
 import { SessionEventStream } from './SessionEventStream.js';
@@ -24,6 +25,10 @@ export const SessionsSchemas = Object.freeze({
     endTime: hhmm,
   }),
   generate: z.object({ semesterId: id }),
+  courseSecurity: z.object({
+    level: z.enum(Object.values(SecurityLevel)),
+    overrides: z.record(z.string(), z.union([z.boolean(), z.number(), z.string(), z.null()])).default({}),
+  }),
 });
 
 /**
@@ -95,10 +100,30 @@ export class SessionsController {
     await stream.start();
   };
 
-  /** GET /api/sessions/:id/qr → 200 { value, expiresAt } (only the session's professor) */
+  /** GET /api/sessions/:id/qr → 200 { value, expiresAt, seconds } (only the session's professor) */
   currentQr = async (req, res) => {
     const token = await this.#service.getCurrentToken(req.params.id, AuthGuard.currentUser(req).id);
-    res.json({ value: token.value, expiresAt: token.expiresAt() });
+    res.json({ value: token.qrText(), expiresAt: token.expiresAt(), seconds: token.lifetime });
+  };
+
+  /** POST /api/sessions/:id/second-check → 200 ClassSession (starts it now) */
+  startSecondCheck = async (req, res) => {
+    res.json(await this.#service.startSecondCheck(req.params.id, AuthGuard.currentUser(req).id));
+  };
+
+  /** GET /api/sessions/:id/second-check → 200 { studentIds } of those who confirmed */
+  secondCheck = async (req, res) => {
+    res.json(await this.#service.getSecondCheck(req.params.id, AuthGuard.currentUser(req).id));
+  };
+
+  /** GET /api/sessions/security → 200 the professor's courses with their scanning rules */
+  listSecurities = async (req, res) => {
+    res.json(await this.#service.getCourseSecurities(AuthGuard.currentUser(req).id));
+  };
+
+  /** PUT /api/sessions/security/:courseId { level, overrides } → 200 (professor of the course or admin) */
+  saveSecurity = async (req, res) => {
+    res.json(await this.#service.saveCourseSecurity(AuthGuard.actor(req), req.params.courseId, req.body));
   };
 
   // ---------- admin ----------

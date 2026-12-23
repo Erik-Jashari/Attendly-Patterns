@@ -384,20 +384,64 @@ paths:
   /api/sessions/{id}/qr:
     get:
       tags: [sessions]
-      summary: The current QR token (rotates every 30 s). Prefer the event stream.
+      summary: The current QR code (changes every 5, 10 or 30 s). Prefer the event stream.
+      description: |
+        `value` is what the QR code contains. In a session with "two codes in a row" it ends in `~2`;
+        the scanner then collects two consecutive codes and sends them joined with `~`.
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
-        '200': { description: Token, content: { application/json: { example: { value: 's1.k3J…', expiresAt: '2026-12-20T10:00:30.000Z' } } } }
+        '200': { description: Code, content: { application/json: { example: { value: 'k3J….9aZ…~2', expiresAt: '2026-12-23T10:00:05.000Z', seconds: 5 } } } }
+  /api/sessions/{id}/second-check:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [sessions]
+      summary: The students who confirmed in the second check (the session's professor)
+      responses:
+        '200': { description: 'Confirmed students', content: { application/json: { example: { studentIds: ['…'] } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [sessions]
+      summary: Start the second check now (open session whose level has it, once)
+      responses:
+        '200': { description: The session, content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/sessions/security:
+    get:
+      tags: [sessions]
+      summary: The professor's courses with their scanning rules (level and changed settings)
+      responses:
+        '200': { description: One entry per course }
+  /api/sessions/security/{courseId}:
+    parameters: [{ name: courseId, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [sessions]
+      summary: Save a course's scanning rules (its professor or an admin); used from the next session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level]
+              properties:
+                level: { type: string, enum: [RELAXED, STANDARD, STRICT] }
+                overrides: { type: object, description: Only the settings that differ from the level }
+      responses:
+        '200': { description: Saved }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /api/sessions/{id}/events:
     get:
       tags: [sessions]
       summary: Live events of a session (Server-Sent Events, the session's professor)
       description: |
         A `text/event-stream` that stays open. Each event has `event: <type>` and a JSON `data:` line:
-        - `state` `{status, endTime}`: opened, extended, closed, cancelled (also sent first, as a snapshot)
-        - `token` `{value, expiresAt}`: a new QR code (every 30 s while open)
+        - `state` `{status, endTime, secondCheckAt}`: opened, extended, closed, cancelled, second check
+          started (also sent first, as a snapshot)
+        - `token` `{value, expiresAt, seconds}`: a new QR code, every `seconds` while open
         - `attendance` `{studentId, status}` or `{absences}`: a scan, a manual change, absences on close
         - `flagged` `{studentId, reason}`: a suspicious scan attempt
+        - `second-check` `{studentId}`: a student confirmed in the second check
 
         A `: ping` comment every 25 s keeps proxies from closing it. Read it with `fetch` (to send the
         Authorization header), not `EventSource`.
@@ -415,6 +459,10 @@ paths:
       description: |
         Checked in order (Strategy): active student, enrolled, not already scanned, inside the room's
         geofence (if the room has one), the student's own device. A refused attempt may be flagged.
+
+        `token` is the QR code's content, or two consecutive codes joined with `~` when the session
+        needs two in a row. During the second check an already marked student scans again and gets
+        their record back with `secondCheck: true`.
       requestBody:
         required: true
         content:

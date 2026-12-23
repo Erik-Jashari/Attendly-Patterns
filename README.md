@@ -44,7 +44,7 @@ docker compose up --build                     # PostgreSQL + backend + frontend 
 docker compose exec backend npm run db:seed   # optional: the test accounts below
 ```
 
-Set `JWT_SECRET` and `QR_SIGNING_SECRET` in the environment (or a root `.env`) for anything beyond a local demo.
+No setup is needed: the secret keys are made at the first start and kept in a Docker volume. To use your own, set `JWT_SECRET` and `QR_SIGNING_SECRET` in the environment (or a root `.env`); the example values from this repository are refused.
 
 ### Test accounts
 
@@ -67,6 +67,7 @@ If no admin can log in any more (lost phone): `npm run mfa:reset -w @attendly/ba
 | `PORT` | no | Default 3000 |
 | `PUBLIC_URL` | no | The address users open (email links, SSO redirects). Default `http://localhost:5173` |
 | `QR_SIGNING_SECRET` | no | Signs the QR codes; random per start when empty |
+| `SECRETS_DIR` | no | Folder where missing secrets are made and kept (set by Docker) |
 | `MFA_REQUIRED_ROLES` | no | Roles that must use 2FA. Default `ADMIN`; empty = nobody |
 | `MFA_ENCRYPTION_KEY` | no | Encrypts the 2FA secrets; derived from `JWT_SECRET` when empty |
 | `TRUST_PROXY` | no | Proxies whose client IP is trusted. Default `loopback`; `uniquelocal` in Docker |

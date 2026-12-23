@@ -1,3 +1,4 @@
+import { SECOND_CHECK_MINUTES } from '@attendly/shared';
 import { CancelledState } from './CancelledState.js';
 import { ClosedState } from './ClosedState.js';
 import { OpenState } from './OpenState.js';
@@ -49,6 +50,9 @@ export class ClassSession {
    * @param {string | null} [data.courseCode]
    * @param {string | null} [data.courseName]
    * @param {number | null} [data.enrolledCount] students enrolled in the course (only in the professor's list)
+   * @param {import('./SecurityPolicyFactory.js').SecurityPolicy | null} [data.security] the settings the
+   *   session was opened with; null before it opens
+   * @param {Date | null} [data.secondCheckAt] when the surprise second check starts (or started)
    */
   constructor({
     id,
@@ -68,6 +72,8 @@ export class ClassSession {
     courseCode = null,
     courseName = null,
     enrolledCount = null,
+    security = null,
+    secondCheckAt = null,
   }) {
     if (!STATES[status]) throw new RangeError(`Unknown session status: ${status}`);
     this.id = id;
@@ -87,6 +93,8 @@ export class ClassSession {
     this.courseCode = courseCode;
     this.courseName = courseName;
     this.enrolledCount = enrolledCount;
+    this.security = security;
+    this.secondCheckAt = secondCheckAt;
     Object.freeze(this);
   }
 
@@ -123,6 +131,8 @@ export class ClassSession {
       courseCode: course?.code ?? null,
       courseName: course?.name ?? null,
       enrolledCount: course?._count?.enrollments ?? null,
+      security: row.security ? Object.freeze({ ...row.security }) : null,
+      secondCheckAt: row.secondCheckAt ?? null,
     });
   }
 
@@ -154,6 +164,28 @@ export class ClassSession {
   /** @returns {Date} after this moment a scan counts as LATE */
   lateAfter() {
     return new Date(this.startTime.getTime() + this.lateAfterMinutes * 60_000);
+  }
+
+  /** @returns {Date | null} after this only the professor can add a student; null = the whole class */
+  scanClosesAt() {
+    const minutes = this.security?.scanMinutes;
+    if (!minutes) return null;
+    // From the start of the lesson, or from when the professor opened it, whichever is later.
+    const from = Math.max(this.startTime.getTime(), this.openedAt?.getTime() ?? 0);
+    return new Date(from + minutes * 60_000);
+  }
+
+  /** @param {Date} now @returns {boolean} true while a student without a record may still scan */
+  isScanWindowOpen(now) {
+    const closesAt = this.scanClosesAt();
+    return closesAt === null || now <= closesAt;
+  }
+
+  /** @param {Date} now @returns {boolean} true during the surprise second check */
+  isSecondCheckRunning(now) {
+    if (!this.secondCheckAt) return false;
+    const start = this.secondCheckAt.getTime();
+    return now.getTime() >= start && now.getTime() <= start + SECOND_CHECK_MINUTES * 60_000;
   }
 
   /** A copy with some fields changed (the object itself is frozen). */

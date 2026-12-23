@@ -12,7 +12,7 @@ import { QrToken } from './QrToken.js';
  * so guessing tokens cannot even put load on the database. Only the server knows the secret.
  */
 export class QrTokenFactory {
-  /** How long a token is shown before it is rotated, in seconds. */
+  /** How long a token is shown when the session has no security setting for it, in seconds. */
   static LIFETIME_SECONDS = 30;
 
   /** Random bytes per token, and bytes of the signature kept: 16 bytes = 128 bits each. */
@@ -35,18 +35,19 @@ export class QrTokenFactory {
   }
 
   /**
-   * Post: a new, unsaved QrToken with a signed value, createdAt = now and lifetime = LIFETIME_SECONDS.
+   * Post: a new, unsaved QrToken with a signed value, createdAt = now and the given lifetime.
    * @param {string} sessionId (pre: not empty)
+   * @param {number} [lifetime] seconds; the session's security setting
    * @returns {QrToken}
    */
-  create(sessionId) {
+  create(sessionId, lifetime = QrTokenFactory.LIFETIME_SECONDS) {
     if (!sessionId) throw new InvalidInputError('Mungon seanca e tokenit.');
     const random = randomBytes(QrTokenFactory.#PART_BYTES).toString('base64url');
     return new QrToken({
       sessionId,
       value: `${random}.${this.#sign(random)}`,
       createdAt: this.#now(),
-      lifetime: QrTokenFactory.LIFETIME_SECONDS,
+      lifetime,
     });
   }
 
