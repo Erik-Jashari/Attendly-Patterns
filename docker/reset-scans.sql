@@ -7,10 +7,14 @@ BEGIN;
 DELETE FROM "Justification" WHERE "sessionId" = 'dev-session';
 DELETE FROM "AttendanceRecord" WHERE "sessionId" = 'dev-session';
 DELETE FROM "ScanAttempt" WHERE "sessionId" = 'dev-session';
+DELETE FROM "SecondCheckConfirmation" WHERE "sessionId" = 'dev-session';
 DELETE FROM "QrToken" WHERE "sessionId" = 'dev-session';
 DELETE FROM "Device" WHERE "studentId" IN ('dev-student', 'dev-student-2', 'dev-student-3');
 UPDATE "ClassSession"
 SET status = 'SCHEDULED', "openedAt" = NULL, "closedAt" = NULL, "cancelReason" = NULL,
+    -- copied again from the course when the session opens
+    security = NULL, "secondCheckAt" = NULL,
+    "lateAfterMinutes" = (SELECT "lateAfterMinutes" FROM "Course" WHERE id = 'dev-course'),
     date = (now() AT TIME ZONE 'Europe/Belgrade')::date,
     "startTime" = now() AT TIME ZONE 'UTC',
     "endTime" = (now() AT TIME ZONE 'UTC') + interval '2 hours'
