@@ -40,7 +40,7 @@ This file is updated after each phase of the work.
 
 ### Protection of the whole API
 - **Security headers** (helmet) and a request size limit.
-- **Rate limits** on login, refresh, password reset and scanning (e.g. at most 10 login attempts per account from one address per 15 min).
+- **Rate limits** on login, refresh, password reset and scanning (e.g. at most 10 login attempts per account from one address per 15 min). For a whole address only **refused** logins (100) and page loads (120) count, so a class that shares the university Wi-Fi's address is not blocked.
 - **Input validation** on every request with zod: wrong or extra fields are refused with a clear message before they reach the business layer.
 - Files: `common/http/rate-limit.js`, `common/http/validate.js`, `app.js`.
 
@@ -430,7 +430,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | All at the same instant | 300 of 300 | 1.6 s / 1.9 s | 7.4 s |
 | Exit scan over 15 s | 300 of 300 | 0.3 s / 0.5 s | 16.4 s |
 
-**Logging in is the bottleneck, not scanning** (see "Known limitations").
+**Logging in is slower than scanning**, because checking a password is slow on purpose (about 20 a second). From one address, 300 logins over 30 s took 0.2 s each at most; within 5 s the slowest waited 14 s. All were accepted. Before the login limits were changed, 200 of 300 were refused.
 
 ### Main classes
 - Sessions: `SecurityPolicyFactory`, `SessionsService` (`startSecondCheck`, `getSecondCheck`, `confirmSecondCheck`, `getCourseSecurities`, `saveCourseSecurity`), `QrToken`, `QrTokenFactory`; frontend `SecuritySettingsPage`, `SecondCheckPanel`, `ScanCodeCollector`, `floating-window.js`, `second-check.js`.
@@ -534,7 +534,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - The second check is announced only on the professor's screen and the floating window; phones get no notification. If only slides are shown without the floating window, students will not see it.
 - A scan made for the second check is never sent to review: one that would normally need it (for example a borderline location) still counts as confirmed.
 - The "unusual scans" setting does not control the review queue: a risky scan goes to "Për shqyrtim" at every level, also on Relaxed.
-- **Login limits count per IP address**, and a class on the university Wi-Fi may share one: 100 logins and 120 page loads per 15 minutes. In the load test, 200 of 300 students who logged in at once were refused. Students who are already logged in with the page open can scan.
+- When a whole class logs in within a few seconds, the last ones wait up to about 15 s, and scans wait with them. Students should log in before the class; they stay logged in.
+- Google and Microsoft logins still have a limit of 40 requests per address in 15 minutes, too low for a class that shares one address. Raise it before turning them on for everybody.
 - An exit scan is never sent to review either, and a student who leaves early without scanning out only shows as "did not scan out".
 - The name check picks only a few names; a friend who answers for somebody else is not noticed.
 - Bluetooth between students has not been tried in the app with three phones (the team has two Android phones); the rules are covered by tests.

@@ -54,7 +54,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 ## What was tested
 
-- 362 backend and 21 frontend tests; CI runs both.
+- 366 backend and 21 frontend tests; CI runs both.
 - **A full class at once:** 300 made-up students scanning within 15 s and all at the same instant, every scan accepted (numbers in `CHANGES.md`, "Load test").
 - A real Android phone on the hosted site (24 December): Strikt without location, passkey, Bluetooth on and off.
 - Passkeys in headless Edge with a simulated phone unlock, on a temporary database: first time, second check, unlock refused, device reset. On the hosted site with a real iPhone and Android: creating the passkey and using it again, two codes in a row, and the second check.

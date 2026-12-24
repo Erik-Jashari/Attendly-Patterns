@@ -17,8 +17,9 @@ export class AuthRoutes {
       limit: 10,
       key: (req) => `${clientKey(req)}|${String(req.body?.email ?? '').trim().toLowerCase()}`,
     });
-    const loginPerIp = createRateLimiter({ windowMs: 15 * MINUTE, limit: 100 });
-    const refreshLimit = createRateLimiter({ windowMs: 15 * MINUTE, limit: 120 });
+    // Only failures count: a whole class on the university Wi-Fi may share one IP, and its logins are no attack.
+    const loginPerIp = createRateLimiter({ windowMs: 15 * MINUTE, limit: 100, onlyFailures: true });
+    const refreshLimit = createRateLimiter({ windowMs: 15 * MINUTE, limit: 120, onlyFailures: true });
     const resetLimit = createRateLimiter({ windowMs: 60 * MINUTE, limit: 10 });
     const externalLimit = createRateLimiter({ windowMs: 15 * MINUTE, limit: 40 });
     // On top of the account lockout (5 wrong codes): one IP cannot try codes for many accounts.
