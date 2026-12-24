@@ -43,6 +43,11 @@ export class AdminRoutes {
     router.post('/courses/:id/enrollments/import', csvBody, courses.importEnrollments);
     router.delete('/courses/:id/enrollments/:studentId', courses.drop);
 
+    router.get('/locations', campus.listLocations);
+    router.post('/locations', validateBody(AdminCampusSchemas.location), campus.createLocation);
+    router.put('/locations/:id', validateBody(AdminCampusSchemas.location), campus.updateLocation);
+    router.delete('/locations/:id', campus.deleteLocation);
+
     router.get('/rooms', campus.listRooms);
     router.post('/rooms', validateBody(AdminCampusSchemas.room), campus.createRoom);
     router.put('/rooms/:id', validateBody(AdminCampusSchemas.room), campus.updateRoom);

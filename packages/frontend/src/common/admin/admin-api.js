@@ -58,6 +58,11 @@ export const adminApi = {
   importEnrollments: (courseId, csv) => request(`/courses/${id(courseId)}/enrollments/import`, { method: 'POST', csv }),
   dropStudent: (courseId, studentId) => request(`/courses/${id(courseId)}/enrollments/${id(studentId)}`, { method: 'DELETE' }),
 
+  listLocations: () => request('/locations'),
+  saveLocation: (locationId, body) =>
+    request(locationId ? `/locations/${id(locationId)}` : '/locations', { method: locationId ? 'PUT' : 'POST', body }),
+  deleteLocation: (locationId) => request(`/locations/${id(locationId)}`, { method: 'DELETE' }),
+
   listRooms: () => request('/rooms'),
   saveRoom: (roomId, body) => request(roomId ? `/rooms/${id(roomId)}` : '/rooms', { method: roomId ? 'PUT' : 'POST', body }),
   deleteRoom: (roomId) => request(`/rooms/${id(roomId)}`, { method: 'DELETE' }),

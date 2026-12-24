@@ -30,6 +30,8 @@ export const AuditAction = Object.freeze({
   COURSE_UPDATED: 'admin.course.update',
   STUDENTS_ENROLLED: 'admin.course.enroll',
   STUDENT_DROPPED: 'admin.course.drop',
+  LOCATION_SAVED: 'admin.location.save',
+  LOCATION_DELETED: 'admin.location.delete',
   ROOM_SAVED: 'admin.room.save',
   ROOM_DELETED: 'admin.room.delete',
   SEMESTER_SAVED: 'admin.semester.save',

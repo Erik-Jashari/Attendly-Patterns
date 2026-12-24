@@ -27,11 +27,11 @@ import { PasskeyController } from '../src/presentation/attendance/PasskeyControl
 const START = new Date('2026-12-10T09:00:00Z');
 const minutesAfterStart = (m, ms = 0) => new Date(START.getTime() + m * 60_000 + ms);
 
-// Room A1 and points measured from it (1° latitude ≈ 111 195 m).
-const ROOM = { id: 'room-a1', name: 'A1', latitude: 42.6629, longitude: 21.1655, radiusMeters: 50 };
+// The campus and points measured from it (1° latitude ≈ 111 195 m).
+const CAMPUS = { id: 'loc-1', name: 'UBT Dukagjini', latitude: 42.6629, longitude: 21.1655, radiusMeters: 50 };
 const metersNorth = (m, accuracy = 10) => ({
-  latitude: ROOM.latitude + m / 111_195,
-  longitude: ROOM.longitude,
+  latitude: CAMPUS.latitude + m / 111_195,
+  longitude: CAMPUS.longitude,
   accuracy,
 });
 const INSIDE = metersNorth(20);
@@ -124,13 +124,13 @@ class FakeAudit {
 }
 
 function setup({
-  at = minutesAfterStart(1), status = 'OPEN', room = ROOM, lateAfterMinutes = 15, events = null,
+  at = minutesAfterStart(1), status = 'OPEN', campus = CAMPUS, lateAfterMinutes = 15, events = null,
   security = null, windowOpen = true, secondCheck = false,
 } = {}) {
   const repository = new FakeRepository();
   const audit = new FakeAudit();
   const session = {
-    id: 'c1', courseId: 'k1', professorId: 'p1', status, startTime: START, lateAfterMinutes, room, security,
+    id: 'c1', courseId: 'k1', professorId: 'p1', status, startTime: START, lateAfterMinutes, location: campus, security,
     isScanWindowOpen: () => windowOpen,
     isSecondCheckRunning: () => secondCheck,
   };
@@ -286,19 +286,19 @@ test('geofence: missing location or accuracy worse than 100 m is refused (not fl
   assert.deepEqual(repository.attempts.map((a) => a.flagged), [false, false]);
 });
 
-test('geofence is skipped when the course does not require it or the room has no position', async () => {
+test('geofence is skipped when the course does not require it or the location has no position', async () => {
   const off = setup();
   off.repository.requireLocation = false;
   await scanFrom(off.service, 's1', { location: null });
 
-  const noPosition = setup({ room: { ...ROOM, latitude: null, longitude: null } });
+  const noPosition = setup({ campus: { ...CAMPUS, latitude: null, longitude: null } });
   await scanFrom(noPosition.service, 's1', { location: null });
 });
 
 test('haversine distance matches a known value (Prishtina → Prizren ≈ 56 km)', () => {
   const d = GeofenceRule.distanceMeters({ latitude: 42.6629, longitude: 21.1655 }, { latitude: 42.2139, longitude: 20.7397 });
   assert.ok(d > 55_000 && d < 63_000, `distance ${d}`);
-  assert.equal(GeofenceRule.distanceMeters(ROOM, ROOM), 0);
+  assert.equal(GeofenceRule.distanceMeters(CAMPUS, CAMPUS), 0);
 });
 
 // ---------- signature ----------

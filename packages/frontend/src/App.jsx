@@ -2,6 +2,7 @@ import { AppPage, UserRole } from '@attendly/shared';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import AdminAuditPage from './common/admin/AdminAuditPage.jsx';
 import AdminCoursesPage from './common/admin/AdminCoursesPage.jsx';
+import AdminLocationsPage from './common/admin/AdminLocationsPage.jsx';
 import AdminRoomsPage from './common/admin/AdminRoomsPage.jsx';
 import AdminSemestersPage from './common/admin/AdminSemestersPage.jsx';
 import AdminUsersPage from './common/admin/AdminUsersPage.jsx';
@@ -44,6 +45,7 @@ const PAGES = {
     { label: 'Lëndët', Page: AdminCoursesPage },
     { label: 'Orari', Page: AdminTimetablePage },
     { label: 'Semestrat', Page: AdminSemestersPage },
+    { label: 'Lokacionet', Page: AdminLocationsPage },
     { label: 'Sallat', Page: AdminRoomsPage },
     { label: 'Auditimi', Page: AdminAuditPage },
   ],

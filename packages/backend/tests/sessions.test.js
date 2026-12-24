@@ -310,18 +310,29 @@ class FakeSessionsRepository {
         requireLocation: false,
         lateAfterMinutes: 15,
         professors: [{ id: 'p1' }],
-        security: { level: 'RELAXED', overrides: { codeSeconds: 30 } },
+        security: { level: 'RELAXED', overrides: { codeSeconds: 30 } }, // p1's rules
       },
     ],
   ]);
-  async findCourseSecurity(courseId) {
-    return this.securities.get(courseId) ?? null;
+  otherSecurities = new Map(); // "course/professor" → rules of the professors other than p1
+  #withRulesOf(course, professorId) {
+    if (professorId === 'p1') return course;
+    return { ...course, security: this.otherSecurities.get(`${course.id}/${professorId}`) ?? null };
+  }
+  async findCourseSecurity(courseId, professorId) {
+    const course = this.securities.get(courseId);
+    return course ? this.#withRulesOf(course, professorId) : null;
   }
   async findTaughtCourses(professorId) {
-    return [...this.securities.values()].filter((c) => c.professors.some((p) => p.id === professorId));
+    return [...this.securities.values()]
+      .filter((c) => c.professors.some((p) => p.id === professorId))
+      .map((c) => this.#withRulesOf(c, professorId));
   }
-  async saveCourseSecurity(courseId, level, overrides) {
-    this.securities.get(courseId).security = { level, overrides };
+  async saveCourseSecurity(courseId, professorIds, level, overrides) {
+    for (const professorId of professorIds) {
+      if (professorId === 'p1') this.securities.get(courseId).security = { level, overrides };
+      else this.otherSecurities.set(`${courseId}/${professorId}`, { level, overrides });
+    }
   }
   confirmations = [];
   async saveSecondCheck(sessionId, studentId) {
@@ -769,12 +780,39 @@ test('ClassSession: an unknown status is refused; lateAfter uses lateAfterMinute
   assert.deepEqual(makeSession({ lateAfterMinutes: 10 }).lateAfter(), secondsAfter(START, 600));
 });
 
-test('ClassSession.fromRecord keeps the room position and radius for the geofence check', () => {
+test('ClassSession.fromRecord gives the room, its location (for the geofence check) and the groups', () => {
+  const location = { id: 'l1', name: 'UBT Ferizaj', latitude: 42.6, longitude: 21.1, radiusMeters: 60 };
   const session = ClassSession.fromRecord({
     ...makeSession(),
-    room: { id: 'r1', name: 'A1', building: 'A', latitude: 42.6, longitude: 21.1, radiusMeters: 60, capacity: 40 },
+    room: { id: 'r1', name: 'D101', capacity: 40, location: { ...location, groupPrefix: 'GF' } },
+    groups: [
+      { group: { id: 'g1', name: 'G1a', direction: { name: 'Softuerike' } } },
+      { group: { id: 'g2', name: 'GFE', direction: null } },
+    ],
   });
-  assert.deepEqual(session.room, { id: 'r1', name: 'A1', building: 'A', latitude: 42.6, longitude: 21.1, radiusMeters: 60 });
+  assert.deepEqual(session.room, { id: 'r1', name: 'D101' });
+  assert.deepEqual(session.location, location);
+  assert.deepEqual(session.groups, [
+    { id: 'g1', name: 'G1a', direction: 'Softuerike' },
+    { id: 'g2', name: 'GFE', direction: null },
+  ]);
+  assert.deepEqual(session.with({ status: SessionStatus.OPEN }).groups, session.groups);
+});
+
+test('ClassSession without groups or room: the whole course, no location', () => {
+  const session = ClassSession.fromRecord({ ...makeSession() });
+  assert.deepEqual([session.groups, session.location], [[], null]);
+});
+
+test('TimetableSessionFactory: each session gets the groups of its lesson', () => {
+  const day = new Date('2026-10-05T00:00:00Z'); // a Monday
+  const slot = { courseId: 'k1', professorId: 'p1', roomId: 'r1', weekday: 1, startTime: '10:00', endTime: '11:30', lateAfterMinutes: 15 };
+  const sessions = new TimetableSessionFactory().create(
+    { startDate: day, endDate: day, holidays: [] },
+    [{ ...slot, id: 'a', groupIds: ['g1', 'g2'] }, { ...slot, id: 'b' }],
+    day,
+  );
+  assert.deepEqual(sessions.map((s) => s.groupIds), [['g1', 'g2'], []]);
 });
 
 // ---------- signed QR tokens ----------
@@ -1331,4 +1369,16 @@ test('course rules: listed for the professor, saved by them or an admin, audited
 
   await assert.rejects(service.saveCourseSecurity({ id: 'p2', role: 'PROFESSOR' }, 'k1', { level: 'RELAXED' }), { name: 'ForbiddenError' });
   await assert.rejects(service.saveCourseSecurity(PROFESSOR, 'none', { level: 'RELAXED' }), { name: 'NotFoundError' });
+});
+
+test('scanning rules: two professors of one course do not overwrite each other', async () => {
+  const { service, repository } = setupService();
+  repository.securities.get('k1').professors.push({ id: 'p2' });
+  await service.saveCourseSecurity({ id: 'p2', role: 'PROFESSOR' }, 'k1', { level: 'STRICT' });
+  assert.equal((await service.getCourseSecurities('p1'))[0].level, 'RELAXED');
+  assert.equal((await service.getCourseSecurities('p2'))[0].level, 'STRICT');
+
+  await service.saveCourseSecurity(ADMIN, 'k1', { level: 'STANDARD' }); // the admin sets it for both
+  assert.equal((await service.getCourseSecurities('p1'))[0].level, 'STANDARD');
+  assert.equal((await service.getCourseSecurities('p2'))[0].level, 'STANDARD');
 });

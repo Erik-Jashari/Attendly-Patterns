@@ -103,7 +103,7 @@ export class SessionsService extends ISessionsService {
     const session = await this.#loadOwnSession(sessionId, professorId);
     const now = this.#now();
     const next = session.state.open(session, now);
-    // The course's scanning rules as they are now; changing them later affects only later sessions.
+    // The professor's scanning rules for the course as they are now; changing them later affects only later sessions.
     const security = await this.#policyFor(session);
     const changes = {
       openedAt: now,
@@ -259,14 +259,16 @@ export class SessionsService extends ISessionsService {
   }
 
   async saveCourseSecurity(actor, courseId, { level, overrides = {} }) {
-    const course = await this.#repository.findCourseSecurity(courseId);
+    const course = await this.#repository.findCourseSecurity(courseId, actor.id);
     if (!course) throw new NotFoundError('Lënda nuk u gjet.');
     if (actor.role !== UserRole.ADMIN && !course.professors.some((p) => p.id === actor.id)) {
       throw new ForbiddenError('Nuk e jepni këtë lëndë.');
     }
     const clean = this.#policyFactory.cleanOverrides(level, overrides);
     if (course.requireLocation) delete clean.location; // the admin's rule; nothing to save
-    await this.#repository.saveCourseSecurity(courseId, level, clean);
+    // Each professor has their own rules; what an admin saves goes to every professor of the course.
+    const professorIds = actor.role === UserRole.ADMIN ? course.professors.map((p) => p.id) : [actor.id];
+    await this.#repository.saveCourseSecurity(courseId, professorIds, level, clean);
     await this.#record(actor, AuditAction.SECURITY_SAVED, courseId, { course: course.code, level, ...clean }, 'Course');
     return { courseId, level, overrides: clean };
   }
@@ -439,7 +441,7 @@ export class SessionsService extends ISessionsService {
 
   /** The settings the session runs with, from what the professor chose for the course. */
   async #policyFor(session) {
-    const course = await this.#repository.findCourseSecurity(session.courseId);
+    const course = await this.#repository.findCourseSecurity(session.courseId, session.professorId);
     return this.#policyFactory.create(course?.security ?? {}, {
       lateAfterMinutes: session.lateAfterMinutes,
       requireLocation: course?.requireLocation ?? false,
@@ -600,6 +602,7 @@ function slotData(slot) {
     startTime: slot.startTime,
     endTime: slot.endTime,
     lateAfterMinutes: slot.course.lateAfterMinutes,
+    groupIds: (slot.groups ?? []).map((g) => g.groupId),
   };
 }
 
@@ -616,6 +619,7 @@ function slotView(slot) {
     professorName: [professor.title, professor.firstName, professor.lastName].filter(Boolean).join(' '),
     roomId: slot.roomId,
     roomName: slot.room.name,
+    locationName: slot.room.location?.name ?? null,
     weekday: slot.weekday,
     startTime: slot.startTime,
     endTime: slot.endTime,

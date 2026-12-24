@@ -86,7 +86,7 @@ export const SECURITY_LEVELS = Object.freeze([
   {
     value: SecurityLevel.STANDARD,
     label: 'Standard',
-    description: 'Për ju mbetet një klikim. Studentët skanojnë dy kode radhazi dhe duhet të jenë pranë sallës.',
+    description: 'Për ju mbetet një klikim. Studentët skanojnë dy kode radhazi dhe duhet të jenë në lokacionin e sallës.',
   },
   {
     value: SecurityLevel.STRICT,
@@ -149,7 +149,7 @@ export const SECURITY_SETTINGS = Object.freeze([
   {
     key: 'location',
     label: 'Vendndodhja',
-    help: 'Telefoni duhet të jetë pranë sallës. Nuk kontrollohet kur salla nuk ka pozicion GPS.',
+    help: 'Telefoni duhet të jetë në lokacionin (kampusin) e sallës. Nuk kontrollohet kur lokacioni nuk ka pozicion GPS.',
     presets: levels(false, true, true),
   },
   {

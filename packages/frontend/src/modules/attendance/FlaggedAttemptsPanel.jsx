@@ -44,7 +44,7 @@ export default function FlaggedAttemptsPanel({ sessionId }) {
               <span className="muted la-origin">
                 {' · '}
                 {formatTime(a.createdAt)}
-                {a.distanceMeters != null && ` · ${Math.round(a.distanceMeters)} m larg sallës`}
+                {a.distanceMeters != null && ` · ${Math.round(a.distanceMeters)} m larg lokacionit`}
               </span>
             </div>
             <span className="badge badge-danger">{ScanRejectLabels[a.reason] ?? a.reason}</span>

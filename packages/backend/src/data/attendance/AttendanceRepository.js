@@ -121,7 +121,7 @@ export class AttendanceRepository {
     return count > 0;
   }
 
-  /** Reads the shared Course setting "scans must come from inside the room". */
+  /** Reads the shared Course setting "scans must come from the location of the room". */
   async requiresLocation(courseId) {
     const course = await this.#db.course.findUnique({ where: { id: courseId }, select: { requireLocation: true } });
     return Boolean(course?.requireLocation);

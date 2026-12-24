@@ -6,6 +6,7 @@ export const STATUS_TEXT = {
   [AttendanceStatus.LATE]: 'Me vonesë',
   [AttendanceStatus.ABSENT]: 'Mungon',
   [AttendanceStatus.EXCUSED]: 'E arsyetuar',
+  [AttendanceStatus.COVERED]: 'Me grup tjetër',
 };
 
 export const LIMIT_TEXT = {

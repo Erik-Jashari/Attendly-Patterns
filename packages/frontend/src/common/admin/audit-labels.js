@@ -28,6 +28,8 @@ const ACTION_TEXT = {
   'admin.course.update': 'Ndryshoi një lëndë',
   'admin.course.enroll': 'Regjistroi studentë në një lëndë',
   'admin.course.drop': 'Çregjistroi një student nga një lëndë',
+  'admin.location.save': 'Ruajti një lokacion',
+  'admin.location.delete': 'Fshiu një lokacion',
   'admin.room.save': 'Ruajti një sallë',
   'admin.room.delete': 'Fshiu një sallë',
   'admin.semester.save': 'Ruajti një semestër',

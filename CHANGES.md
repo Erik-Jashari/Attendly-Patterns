@@ -16,6 +16,7 @@ This file is updated after each phase of the work.
 | 6 | Reports: Excel export, trends, at-risk students | ✅ Done |
 | 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
 | 8 | Sessions: security levels, faster codes, floating QR, second check | ✅ Done |
+| 9 | Locations, departments and groups | 🔨 Step 1 (shared base) done; groups (Part A) and timetable and reports (Part B) next |
 
 ---
 
@@ -68,11 +69,12 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 | **CSV import** | Import a whole class of students from a CSV file. **All or nothing:** if one row is wrong, nothing is imported and each wrong row is reported with its line number. Optionally downloads the temporary passwords |
 | **Courses** | Create and edit courses: semester, credits, max absences, justification deadline, late tolerance, "require location" |
 | **Enrollments** | Enroll students by email or student number, one by one or by CSV (also all or nothing), and drop them |
-| **Rooms** | Room name, building, capacity and **GPS position + radius** (with a "use my location" button) for the location check of scans |
+| **Locations** | Each campus once: name, the start of its group names, and **GPS position + radius** (with a "use my location" button) for the location check of scans |
+| **Rooms** | Location, room name and capacity. The same name may exist in two locations |
 | **Semesters** | Start and end dates and **holidays** (no sessions are created on them) |
 | **Audit log** | Filterable, paginated view of the audit log |
 
-- The tabs start with the overview: Universiteti, Përdoruesit, Lëndët, Orari, Semestrat, Sallat, Auditimi.
+- The tabs start with the overview: Universiteti, Përdoruesit, Lëndët, Orari, Semestrat, Lokacionet, Sallat, Auditimi.
 - Each page keeps its list short, and the rarer things open on demand:
   - **Users:** one **"Menaxho"** button per row opens the user's data and the account actions that apply to them (new password, unlock, reset device, reset 2FA, unlink, deactivate), each with a line that says when it is needed.
   - **Courses:** the edit form and the student list open one at a time; enrolling is behind **"Shto studentë"**.
@@ -112,9 +114,9 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 - Class: `QrTokenFactory`.
 
 ### Rooms are real data
-- A session now points to a **room record** (with its GPS position and radius) instead of a room name typed as text.
+- A session now points to a **room record** (in a location with a GPS position and radius, see Phase 9) instead of a room name typed as text.
 - Each session also keeps its **late tolerance** (copied from the course) and records when it was opened and closed.
-- Phase 4 uses the room position for the location check.
+- Phase 4 uses the position for the location check.
 
 ### Projector mode
 - Fullscreen view for the classroom projector: the rotating QR code next to a **large live counter** such as **"23 / 41 marked"**.
@@ -126,11 +128,11 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 In v1 a student could send the QR code to a friend at home, or a friend could scan for them. Now every scan says where it comes from, and the professor sees what looks wrong.
 
 ### Location check (geofence)
-- For a course with **"require location"** on, or a session whose security level checks location (Phase 8), the phone must be **inside the room**: distance to the room ≤ the room's radius + the phone's GPS accuracy, of which **at most 25 m** counts. The phone reports its own accuracy, so it could simply claim a large error.
+- For a course with **"require location"** on, or a session whose security level checks location (Phase 8), the phone must be **on the campus of the room**: distance to the location's point ≤ the location's radius + the phone's GPS accuracy, of which **at most 25 m** counts. The phone reports its own accuracy, so it could simply claim a large error.
 - A scan that only fits with a larger error (up to 100 m) is accepted but **needs review**. Further away it is refused and flagged.
 - The page gets the location **before** it opens the camera and keeps it up to date, so a scan is sent the moment the code is read.
 - A scan without a location, or with accuracy worse than **100 m**, is refused with a clear message ("allow location", "turn on GPS").
-- If the room has no GPS position yet, the check is skipped (there is nothing to compare with).
+- If the location has no GPS position yet, the check is skipped (there is nothing to compare with).
 - Class: `GeofenceRule` (haversine distance).
 - When the phone or browser **blocks the location**, the scan page says so before the scan and shows the steps to allow it on an iPhone or Android.
 
@@ -445,6 +447,27 @@ A small always-on-top window with the QR, so late students can scan while the sl
 
 ---
 
+## Phase 9: Locations, departments and groups
+
+The admin sets up the university once and then picks from lists. Step 1 is the shared base; Part A (groups, scanning, visits) and Part B (timetable, sessions, reports) build on it. The rules are in `docs/attendly-locations-groups-prompt.md`.
+
+### Step 1: what works now
+- **Locations** ("Lokacionet"): UBT Dukagjini, Ferizaj, Peja and Prizren, each with one GPS point and radius for the whole campus. Rooms belong to a location and have no GPS point of their own: the rooms are next to each other, and phone GPS indoors cannot tell them apart.
+- **The location check** uses the location of the session's room.
+- **Deleting** a location with rooms or groups, or a room in use, is refused.
+- `ClassSession` gives its `location` and its `groups` (id, name, direction). Generated sessions copy the groups of their lesson. **No groups means the whole course**, as before.
+- **Scanning rules are per professor and course**, so two professors of one course do not overwrite each other. Rules saved by an admin go to every professor of the course.
+
+### Step 1: ready in the database, used by the next parts
+- Departments, years, directions and groups; groups on courses, lessons and sessions; the student's home group. A group may have no direction even when its year has some (GFE).
+- `COVERED`, a new attendance status: missed, but followed with another group in the same week. The record points to the visit (`coveredBy`), and a visit covers at most one session. It is not an absence, so counts of `ABSENT` need no change. Until Part A only the seed creates it.
+- `Enrollment.source`: `GROUP` enrollments follow the home group, `MANUAL` ones stay when the group changes.
+
+### Main classes
+- `CampusAdminService`, `AdminCampusRepository`, `AdminCampusController`; `GeofenceRule`; `ClassSession`, `TimetableSessionFactory`, `SessionsRepository`; frontend `AdminLocationsPage`, `AdminRoomsPage`. No new pattern.
+
+---
+
 ## Design patterns
 
 | Pattern | Where | Problem it solves |
@@ -488,6 +511,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | `20261223200000_attendance_passkeys` | `Passkey` (one per student: credential id, public key, counter) |
 | `20261224180000_reports_headcount` | `Headcount` (the professor's last count of a session, with the number of marked students at that moment) |
 | `20261224210000_attendance_check_out_spot_check` | `AttendanceRecord` gets `leftAt` (the exit scan) and `calledAt` (answered in a name check), both optional |
+| `20261224230000_locations_groups` | `Location` (each different building became one, its circle covering its rooms' old circles; a room without a building but with a GPS point got its own), `Department` (from the professors' text), `StudyYear`, `Direction`, `StudyGroup`, `CourseGroup`, `TimetableSlotGroup`, `SessionGroup`; `User` gets `homeGroupId` and `departmentId`, `Enrollment` gets `source`, `AttendanceRecord` gets `homeGroupId`, `coveredById` and status `COVERED`; `CourseSecurity` is per course and professor (copied to every professor of the course; rules of a course nobody ever taught are dropped) |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -508,7 +532,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - `dev-student@attendly.test`, `dev-student-2@attendly.test`, `dev-student-3@attendly.test`
 4. API changes:
    - Login now returns a 15-minute token and sets a refresh cookie.
-   - A session's `room` is now an object (`room.name`, `room.latitude`, …) instead of text.
+   - A session's `room` is now an object (`room.name`) instead of text; its GPS position is in `location`.
    - `POST /api/attendance/scan` takes `{ token, challenge, publicKey, signature, location: { latitude, longitude, accuracy } }`; the signature covers `scanPayload()` from `@attendly/shared`. Phones registered with the old `deviceId` need "Rivendos pajisjen" once. A refused scan answers 400 with `code: "SCAN_REJECTED"` and a `reason`.
    - New professor endpoints: `GET /api/attendance/sessions/:id/roster`, `GET /api/attendance/sessions/:id/flagged`, `POST /api/attendance/sessions/:id/records`, `PATCH /api/attendance/records/:id`, `POST /api/attendance/records/:id/review`.
    - New admin endpoint: `POST /api/admin/users/:id/reset-device`.
@@ -523,7 +547,9 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Passkeys: run `npm install`, `npm run db:migrate` and `npm run db:generate`. New packages: `@simplewebauthn/server` and `@simplewebauthn/browser`. New endpoints `POST /api/attendance/passkey/start`, `/register` and `/confirm`; a scan may send `verification`. `PUBLIC_URL` must be the address students open.
    - Headcount and pairs: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `GET` and `PUT /api/reports/sessions/:id/headcount`, and `GET /api/reports/courses/:id/scan-pairs`.
    - Name check and exit scan: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `POST /api/attendance/sessions/:id/spot-check` and `POST /api/attendance/records/:id/spot-check`; an exit scan answers with `checkOut: true` and `leftAt`.
+   - Locations and groups: run `npm run db:migrate` and `npm run db:generate`. New admin endpoints `/api/admin/locations` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`); a room takes `locationId` instead of `building` and GPS fields; a session has `location` and `groups`, and its `room` is only `{ id, name }`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
+6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
 
 ## Known limitations
 
@@ -541,7 +567,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - Bluetooth between students has not been tried in the app with three phones (the team has two Android phones); the rules are covered by tests.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
-- The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.
+- The location check only works for locations whose GPS position is set (Peja and Prizren have none yet). It covers the whole campus, so **a student elsewhere on the campus passes it**; the other checks have to catch that. Phone GPS indoors is often off by 20–50 m, so the radius must be realistic.
+- Until Part A of Phase 9, closing a session that has groups still marks every missing student of the **course** absent, not only those of its groups.
 - A passkey proves **who unlocked the phone, not where they are**, and anyone who knows the phone's PIN can pass. Passkeys can also sync between a person's own devices.
 - Passkeys belong to the site's address: changing it makes them all useless. They need HTTPS with a real name or localhost, so they do not work over `npm run dev:phone` (an IP address).
 - A student who deletes the passkey from the phone needs "Rivendos pajisjen".

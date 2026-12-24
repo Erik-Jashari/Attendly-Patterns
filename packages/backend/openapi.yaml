@@ -997,9 +997,16 @@ paths:
       summary: Drop a student
       parameters: [{ $ref: '#/components/parameters/id' }, { name: studentId, in: path, required: true, schema: { type: string } }]
       responses: { '204': { description: Dropped } }
+  /api/admin/locations:
+    get: { tags: [admin], summary: Locations with their number of rooms, responses: { '200': { description: Locations } } }
+    post: { tags: [admin], summary: Create a location (optional geofence), requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LocationInput' } } } }, responses: { '201': { description: Location } } }
+  /api/admin/locations/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a location, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LocationInput' } } } }, responses: { '200': { description: Location } } }
+    delete: { tags: [admin], summary: Delete a location (only if unused), responses: { '204': { description: Deleted } } }
   /api/admin/rooms:
     get: { tags: [admin], summary: Rooms, responses: { '200': { description: Rooms } } }
-    post: { tags: [admin], summary: Create a room (optional geofence), requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '201': { description: Room } } }
+    post: { tags: [admin], summary: Create a room in a location, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '201': { description: Room } } }
   /api/admin/rooms/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     put: { tags: [admin], summary: Change a room, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '200': { description: Room } } }
@@ -1092,7 +1099,7 @@ components:
         status: { type: string, enum: [SCHEDULED, OPEN, CLOSED, CANCELLED] }
     AttendanceStatus:
       type: string
-      enum: [PRESENT, LATE, ABSENT, EXCUSED]
+      enum: [PRESENT, LATE, ABSENT, EXCUSED, COVERED]
     TimetableSlotInput:
       type: object
       required: [courseId, professorId, roomId, weekday, startTime, endTime]
@@ -1104,15 +1111,21 @@ components:
         weekday: { type: integer, minimum: 1, maximum: 7, description: 1 = Monday }
         startTime: { type: string, example: '08:30' }
         endTime: { type: string, example: '10:00' }
-    RoomInput:
+    LocationInput:
       type: object
       required: [name]
       properties:
-        name: { type: string }
-        building: { type: [string, 'null'] }
+        name: { type: string, example: UBT Ferizaj }
+        groupPrefix: { type: [string, 'null'], description: Suggested start of a new group's name, example: GF }
         latitude: { type: [number, 'null'] }
         longitude: { type: [number, 'null'] }
         radiusMeters: { type: integer, minimum: 10, maximum: 1000 }
+    RoomInput:
+      type: object
+      required: [name, locationId]
+      properties:
+        name: { type: string, example: D101 }
+        locationId: { type: string }
         capacity: { type: [integer, 'null'] }
     SemesterInput:
       type: object

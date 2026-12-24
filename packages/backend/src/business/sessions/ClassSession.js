@@ -14,14 +14,22 @@ const STATES = Object.freeze({
 });
 
 /**
- * @typedef {object} SessionRoom where the session takes place; attendance uses the position
+ * @typedef {object} SessionRoom
+ * @property {string} id
+ * @property {string} name
+ *
+ * @typedef {object} SessionLocation the campus of the session's room; attendance uses the position
  *   and radius for the geofence check of a scan
  * @property {string} id
  * @property {string} name
- * @property {string | null} building
  * @property {number | null} latitude
  * @property {number | null} longitude
  * @property {number} radiusMeters
+ *
+ * @typedef {object} SessionGroup
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} direction the name of its direction, or null if it has none
  */
 
 /**
@@ -41,6 +49,8 @@ export class ClassSession {
    * @param {Date} data.endTime
    * @param {string} data.roomId
    * @param {SessionRoom | null} [data.room]
+   * @param {SessionLocation | null} [data.location]
+   * @param {SessionGroup[]} [data.groups] the groups the session is for; empty = the whole course
    * @param {import('@attendly/shared').SessionStatusValue} data.status
    * @param {number} [data.lateAfterMinutes] a scan later than this after startTime is LATE
    * @param {string | null} [data.timetableSlotId] empty for a one-off session
@@ -63,6 +73,8 @@ export class ClassSession {
     endTime,
     roomId,
     room = null,
+    location = null,
+    groups = [],
     status,
     lateAfterMinutes = 15,
     timetableSlotId = null,
@@ -84,6 +96,8 @@ export class ClassSession {
     this.endTime = endTime;
     this.roomId = roomId;
     this.room = room;
+    this.location = location;
+    this.groups = groups;
     this.status = status;
     this.lateAfterMinutes = lateAfterMinutes;
     this.timetableSlotId = timetableSlotId;
@@ -101,9 +115,10 @@ export class ClassSession {
   /**
    * Builds a ClassSession from a plain database record (SessionRecord).
    * The data layer may not import business classes, so the conversion happens here.
-   * If the record includes its course ({ code, name }) or room, they are kept.
+   * If the record includes its course ({ code, name }), room (with its location) or groups, they are kept.
    */
-  static fromRecord({ course, room, ...row }) {
+  static fromRecord({ course, room, groups, ...row }) {
+    const location = room?.location;
     return new ClassSession({
       id: row.id,
       courseId: row.courseId,
@@ -112,16 +127,21 @@ export class ClassSession {
       startTime: row.startTime,
       endTime: row.endTime,
       roomId: row.roomId,
-      room: room
+      room: room ? { id: room.id, name: room.name } : null,
+      location: location
         ? {
-            id: room.id,
-            name: room.name,
-            building: room.building ?? null,
-            latitude: room.latitude ?? null,
-            longitude: room.longitude ?? null,
-            radiusMeters: room.radiusMeters,
+            id: location.id,
+            name: location.name,
+            latitude: location.latitude ?? null,
+            longitude: location.longitude ?? null,
+            radiusMeters: location.radiusMeters,
           }
         : null,
+      groups: (groups ?? []).map(({ group }) => ({
+        id: group.id,
+        name: group.name,
+        direction: group.direction?.name ?? null,
+      })),
       status: row.status,
       lateAfterMinutes: row.lateAfterMinutes,
       timetableSlotId: row.timetableSlotId,

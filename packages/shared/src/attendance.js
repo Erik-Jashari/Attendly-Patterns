@@ -1,15 +1,16 @@
 // attendance module: constants shared by backend and frontend.
 
-/** @typedef {'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED'} AttendanceStatusValue */
+/** @typedef {'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | 'COVERED'} AttendanceStatusValue */
 
 export const AttendanceStatus = Object.freeze({
   PRESENT: 'PRESENT',
   LATE: 'LATE',
   ABSENT: 'ABSENT',
   EXCUSED: 'EXCUSED',
+  COVERED: 'COVERED', // missed, but followed with another group in the same week; not an absence
 });
 
-/** The statuses a professor may set by hand. EXCUSED only comes from an approved justification. */
+/** The statuses a professor may set by hand. EXCUSED only comes from an approved justification, COVERED from a visit. */
 export const MANUAL_STATUSES = Object.freeze([
   AttendanceStatus.PRESENT,
   AttendanceStatus.LATE,
@@ -50,9 +51,9 @@ export const RiskReason = Object.freeze({
 export const RiskReasonLabels = Object.freeze({
   NEW_DEVICE: 'Skanimi i parë nga kjo pajisje',
   LATE_DEVICE: 'Pajisje e re, e regjistruar me vonesë',
-  EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë sallës',
+  EARLIER_OUT_OF_RANGE: 'Më parë provoi jashtë lokacionit',
   EARLIER_DEVICE_CONFLICT: 'Më parë u provua nga një pajisje tjetër ose e huaj',
-  LOCATION_UNCERTAIN: 'Larg sallës, me GPS të pasaktë',
+  LOCATION_UNCERTAIN: 'Larg lokacionit, me GPS të pasaktë',
   BLUETOOTH_OTHER_ROOM: 'Bluetooth: më afër laptopit të një klase tjetër',
 });
 
@@ -77,7 +78,7 @@ export const ProximityLevelLabels = Object.freeze({
 /** Scans may not come from further than this (meters) when the phone's GPS is less accurate. */
 export const MAX_LOCATION_ACCURACY_METERS = 100;
 
-/** At most this much (meters) of the phone's own GPS error counts as inside the room; beyond it, review. */
+/** At most this much (meters) of the phone's own GPS error counts as inside the location; beyond it, review. */
 export const MAX_ACCURACY_BONUS_METERS = 25;
 
 /**
@@ -158,7 +159,7 @@ export const ScanRejectMessages = Object.freeze({
   LOCATION_REQUIRED: 'Kjo lëndë kërkon vendndodhjen. Lejoni qasjen në vendndodhje dhe provoni përsëri.',
   LOCATION_INACCURATE:
     'Vendndodhja juaj nuk është mjaft e saktë. Ndizni GPS-in ose afrohuni te dritarja dhe provoni përsëri.',
-  OUT_OF_RANGE: 'Nuk jeni brenda sallës së seancës.',
+  OUT_OF_RANGE: 'Nuk jeni në lokacionin e seancës.',
   DEVICE_REQUIRED: 'Pajisja nuk u identifikua. Rifreskoni faqen dhe provoni përsëri.',
   SIGNATURE_INVALID: 'Skanimi nuk u verifikua. Rifreskoni faqen dhe provoni përsëri.',
   CHALLENGE_INVALID: 'Skanimi zgjati shumë ose është dërguar tashmë. Skanoni përsëri.',
@@ -178,7 +179,7 @@ export const ScanRejectLabels = Object.freeze({
   ALREADY_SCANNED: 'Skanim i dyfishtë',
   LOCATION_REQUIRED: 'Pa vendndodhje',
   LOCATION_INACCURATE: 'Vendndodhje e pasaktë',
-  OUT_OF_RANGE: 'Jashtë sallës',
+  OUT_OF_RANGE: 'Jashtë lokacionit',
   DEVICE_REQUIRED: 'Pa pajisje',
   SIGNATURE_INVALID: 'Nënshkrim i pavlefshëm',
   CHALLENGE_INVALID: 'Skanim i skaduar ose i përsëritur',

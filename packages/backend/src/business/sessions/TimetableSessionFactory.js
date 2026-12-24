@@ -8,6 +8,7 @@
  * @property {string} startTime "HH:MM", local time
  * @property {string} endTime "HH:MM", local time
  * @property {number} lateAfterMinutes the course's late tolerance, copied into each session
+ * @property {string[]} [groupIds] the groups of the lesson, copied into each session; none = the whole course
  *
  * @typedef {object} SemesterData
  * @property {Date} startDate first day (UTC midnight, as stored in a @db.Date column)
@@ -23,6 +24,7 @@
  * @property {Date} startTime
  * @property {Date} endTime
  * @property {number} lateAfterMinutes
+ * @property {string[]} groupIds
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -63,6 +65,7 @@ export class TimetableSessionFactory {
           startTime: TimetableSessionFactory.at(day, slot.startTime),
           endTime: TimetableSessionFactory.at(day, slot.endTime),
           lateAfterMinutes: slot.lateAfterMinutes,
+          groupIds: slot.groupIds ?? [],
         });
       }
     }

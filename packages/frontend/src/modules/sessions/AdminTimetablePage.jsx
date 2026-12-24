@@ -64,8 +64,7 @@ function CourseFields({ form, setForm, courses, rooms }) {
           <option value="">Zgjidhni…</option>
           {rooms.map((r) => (
             <option key={r.id} value={r.id}>
-              {r.name}
-              {r.building ? ` · ${r.building}` : ''}
+              {r.location.name} · {r.name}
             </option>
           ))}
         </select>
@@ -289,7 +288,9 @@ export default function AdminTimetablePage() {
                       {slot.startTime}–{slot.endTime}
                     </span>
                     <strong>{slot.courseCode}</strong>
-                    <span>Salla {slot.roomName}</span>
+                    <span>
+                      Salla {slot.roomName} · {slot.locationName}
+                    </span>
                     <span className="tt-slot-prof">{slot.professorName}</span>
                   </button>
                 ))}

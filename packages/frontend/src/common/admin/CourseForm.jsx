@@ -104,7 +104,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
           checked={form.requireLocation}
           onChange={(e) => setForm((f) => ({ ...f, requireLocation: e.target.checked }))}
         />
-        Skanimi vetëm brenda sallës (GPS)
+        Skanimi vetëm nga lokacioni i sallës (GPS)
       </label>
       <div className="admin-wide">
         <h4 className="admin-group">Profesorët</h4>

@@ -27,8 +27,9 @@ import { SessionsService } from '../src/business/sessions/SessionsService.js';
 const START = new Date('2026-12-10T09:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PROFESSOR = { id: 'p1', role: 'PROFESSOR', ip: '10.0.0.1' };
-const ROOM = { id: 'room-a1', name: 'A1', latitude: 42.6629, longitude: 21.1655, radiusMeters: 50 };
-const metersAway = (m) => ({ latitude: ROOM.latitude + m / 111_195, longitude: ROOM.longitude, accuracy: 10 });
+const ROOM = { id: 'room-a1', name: 'A1' };
+const CAMPUS = { id: 'loc-1', name: 'UBT Dukagjini', latitude: 42.6629, longitude: 21.1655, radiusMeters: 50 };
+const metersAway = (m) => ({ latitude: CAMPUS.latitude + m / 111_195, longitude: CAMPUS.longitude, accuracy: 10 });
 const IN_CLASS = metersAway(10);
 const AT_HOME = metersAway(4000);
 
@@ -150,7 +151,7 @@ async function openClass({ overrides = {} } = {}) {
   const open = async (id, startTime) => {
     sessionsRepository.sessions.set(id, {
       id, courseId: 'k1', professorId: 'p1', date: new Date(startTime.toISOString().slice(0, 10)), startTime,
-      endTime: new Date(startTime.getTime() + 90 * 60_000), room: ROOM, roomId: ROOM.id, lateAfterMinutes: 15, status: 'SCHEDULED',
+      endTime: new Date(startTime.getTime() + 90 * 60_000), room: { ...ROOM, location: CAMPUS }, roomId: ROOM.id, lateAfterMinutes: 15, status: 'SCHEDULED',
     });
     await sessions.openSession(id, 'p1');
   };

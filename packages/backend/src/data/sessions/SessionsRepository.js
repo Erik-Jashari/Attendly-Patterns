@@ -1,15 +1,20 @@
 import { Database } from '../../common/database/prisma.client.js';
 
-/** Every session record comes with its course's code and name and its room. */
+/** Every session record comes with its course's code and name, its room with the location, and its groups. */
 const SESSION_INCLUDE = Object.freeze({
   course: { select: { code: true, name: true } },
-  room: true,
+  room: { include: { location: true } },
+  groups: {
+    select: { group: { select: { id: true, name: true, direction: { select: { name: true } } } } },
+    orderBy: { group: { name: 'asc' } },
+  },
 });
 
 const SLOT_INCLUDE = Object.freeze({
   course: { select: { code: true, name: true, lateAfterMinutes: true } },
   professor: { select: { firstName: true, lastName: true, title: true } },
-  room: { select: { name: true } },
+  room: { select: { name: true, location: { select: { name: true } } } },
+  groups: { select: { groupId: true } },
 });
 
 /**
@@ -94,13 +99,26 @@ export class SessionsRepository {
   }
 
   /**
-   * Creates many sessions at once; a session whose (timetableSlotId, date) already exists is skipped.
+   * Creates many sessions of timetable slots at once, each with its slot's groups; a session whose
+   * (timetableSlotId, date) already exists is skipped.
    * @returns {Promise<number>} how many were created
    */
   async createSessions(rows) {
     if (rows.length === 0) return 0;
-    const { count } = await this.#db.classSession.createMany({ data: rows, skipDuplicates: true });
-    return count;
+    const groupsOfSlot = new Map(rows.map((row) => [row.timetableSlotId, row.groupIds]));
+    return this.#db.$transaction(async (tx) => {
+      const created = await tx.classSession.createManyAndReturn({
+        data: rows.map(({ groupIds: _groupIds, ...row }) => row),
+        skipDuplicates: true,
+        select: { id: true, timetableSlotId: true },
+      });
+      await tx.sessionGroup.createMany({
+        data: created.flatMap(({ id, timetableSlotId }) =>
+          groupsOfSlot.get(timetableSlotId).map((groupId) => ({ sessionId: id, groupId })),
+        ),
+      });
+      return created.length;
+    });
   }
 
   /**
@@ -166,11 +184,11 @@ export class SessionsRepository {
     return this.#db.room.findUnique({ where: { id } });
   }
 
-  // ---------- scanning rules of a course ----------
+  // ---------- scanning rules, per professor and course ----------
 
-  /** The courses a professor teaches, each with its saved rules (null if never changed). */
-  findTaughtCourses(professorId) {
-    return this.#db.course.findMany({
+  /** The courses a professor teaches, each with the rules they saved (null if never changed). */
+  async findTaughtCourses(professorId) {
+    const courses = await this.#db.course.findMany({
       where: { professors: { some: { id: professorId } } },
       orderBy: { code: 'asc' },
       select: {
@@ -179,31 +197,39 @@ export class SessionsRepository {
         name: true,
         requireLocation: true,
         lateAfterMinutes: true,
-        security: { select: { level: true, overrides: true } },
+        security: { where: { professorId }, select: { level: true, overrides: true } },
       },
     });
+    return courses.map((course) => ({ ...course, security: course.security[0] ?? null }));
   }
 
-  /** @returns {{id, code, requireLocation, professors: {id}[], security: {level, overrides} | null} | null} */
-  findCourseSecurity(courseId) {
-    return this.#db.course.findUnique({
+  /** `security` is what this professor saved for the course.
+   * @returns {{id, code, requireLocation, professors: {id}[], security: {level, overrides} | null} | null} */
+  async findCourseSecurity(courseId, professorId) {
+    const course = await this.#db.course.findUnique({
       where: { id: courseId },
       select: {
         id: true,
         code: true,
         requireLocation: true,
         professors: { select: { id: true } },
-        security: { select: { level: true, overrides: true } },
+        security: { where: { professorId }, select: { level: true, overrides: true } },
       },
     });
+    return course && { ...course, security: course.security[0] ?? null };
   }
 
-  saveCourseSecurity(courseId, level, overrides) {
-    return this.#db.courseSecurity.upsert({
-      where: { courseId },
-      create: { courseId, level, overrides },
-      update: { level, overrides },
-    });
+  /** Saves the same rules for each of the professors. */
+  saveCourseSecurity(courseId, professorIds, level, overrides) {
+    return this.#db.$transaction(
+      professorIds.map((professorId) =>
+        this.#db.courseSecurity.upsert({
+          where: { courseId_professorId: { courseId, professorId } },
+          create: { courseId, professorId, level, overrides },
+          update: { level, overrides },
+        }),
+      ),
+    );
   }
 
   // ---------- second check ----------

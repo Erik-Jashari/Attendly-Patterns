@@ -48,19 +48,25 @@ model User {
 
   // Student only
   studentNumber String? @unique
-  program       String?
+  program       String? // free text from before the groups; the home group replaces it
   yearOfStudy   Int?
+  homeGroupId   String? // the student is enrolled in all courses of this group
 
   // Professor only
-  title      String?
-  department String?
+  title        String?
+  department   String? // free text from before the Department table
+  departmentId String?
+
+  homeGroup      StudyGroup?      @relation(fields: [homeGroupId], references: [id], onDelete: Restrict)
+  departmentOf   Department?      @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  courseSecurity CourseSecurity[]
 
   enrollments       Enrollment[]
-  taughtCourses     Course[]           @relation("CourseProfessors")
+  taughtCourses     Course[]                  @relation("CourseProfessors")
   conductedSessions ClassSession[]
   timetableSlots    TimetableSlot[]
-  attendanceRecords AttendanceRecord[] @relation("StudentRecords")
-  markedRecords     AttendanceRecord[] @relation("MarkedRecords") // records a professor set by hand
+  attendanceRecords AttendanceRecord[]        @relation("StudentRecords")
+  markedRecords     AttendanceRecord[]        @relation("MarkedRecords") // records a professor set by hand
   device            Device?
   passkey           Passkey?
   scanAttempts      ScanAttempt[]
@@ -73,6 +79,8 @@ model User {
   refreshTokens          RefreshToken[]
   passwordResetTokens    PasswordResetToken[]
   auditEntries           AuditLog[]
+
+  @@index([homeGroupId])
 }
 
 // A logged-in browser. Only the hash is stored; the token itself lives in an httpOnly cookie.
@@ -156,35 +164,117 @@ model Course {
   maxAbsences               Int
   justificationDeadlineDays Int     @default(7)
   lateAfterMinutes          Int     @default(15) // a scan later than this after the start is LATE
-  requireLocation           Boolean @default(false) // scans must come from inside the room (geofence)
+  requireLocation           Boolean @default(false) // scans must come from the location of the session's room (geofence)
 
-  semester       Semester?       @relation(fields: [semesterId], references: [id])
-  professors     User[]          @relation("CourseProfessors")
+  semester       Semester?        @relation(fields: [semesterId], references: [id])
+  professors     User[]           @relation("CourseProfessors")
   enrollments    Enrollment[]
   sessions       ClassSession[]
   timetable      TimetableSlot[]
   justifications Justification[]
-  security       CourseSecurity?
+  security       CourseSecurity[]
+  groups         CourseGroup[]
 
   @@index([semesterId])
 }
 
 // ---------------------------------------------------------------------------
-// Admin data (shared work): rooms with their location, and semesters.
+// Admin data (shared work): locations with their rooms, departments with their groups, and semesters.
+// Deleting something that is in use is refused by the database (Restrict).
 // ---------------------------------------------------------------------------
 
-model Room {
+/// A campus, e.g. "UBT Ferizaj". Its circle must cover every room.
+model Location {
   id           String   @id @default(uuid())
-  name         String   @unique // e.g. "A1"
-  building     String?
-  latitude     Float? // the room's position, for the geofence check of scans
+  name         String   @unique
+  groupPrefix  String   @default("") // suggested start of a new group's name; never used to find the location
+  latitude     Float? // for the geofence check of scans; empty = not checked
   longitude    Float?
-  radiusMeters Int      @default(50)
-  capacity     Int?
+  radiusMeters Int      @default(60)
   createdAt    DateTime @default(now())
 
+  rooms  Room[]
+  groups StudyGroup[]
+}
+
+model Room {
+  id         String   @id @default(uuid())
+  locationId String
+  name       String // e.g. "D101"
+  capacity   Int?
+  createdAt  DateTime @default(now())
+
+  location       Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   sessions       ClassSession[]
   timetableSlots TimetableSlot[]
+
+  @@unique([locationId, name]) // D101 may exist in two locations
+}
+
+model Department {
+  id   String @id @default(uuid())
+  name String @unique
+
+  years      StudyYear[]
+  professors User[]
+}
+
+model StudyYear {
+  id           String @id @default(uuid())
+  departmentId String
+  number       Int // 1, 2, 3, ...
+
+  department Department   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  directions Direction[]
+  groups     StudyGroup[]
+
+  @@unique([departmentId, number])
+}
+
+/// "Drejtimi". A year without directions has its groups directly under it.
+model Direction {
+  id          String @id @default(uuid())
+  studyYearId String
+  name        String
+
+  studyYear StudyYear    @relation(fields: [studyYearId], references: [id], onDelete: Restrict)
+  groups    StudyGroup[]
+
+  @@unique([studyYearId, name])
+}
+
+model StudyGroup {
+  id          String  @id @default(uuid())
+  name        String // e.g. "G1a"; changes often and says nothing certain about the location
+  locationId  String
+  studyYearId String
+  directionId String? // one of the year's directions; empty if the group has none, e.g. GFE
+
+  location  Location   @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  studyYear StudyYear  @relation(fields: [studyYearId], references: [id], onDelete: Restrict)
+  direction Direction? @relation(fields: [directionId], references: [id], onDelete: Restrict)
+
+  students          User[]
+  courses           CourseGroup[]
+  timetableSlots    TimetableSlotGroup[]
+  sessions          SessionGroup[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([locationId, studyYearId, name])
+  @@index([studyYearId])
+  @@index([directionId])
+}
+
+/// The groups that take a course. The same course is one Course for all of them.
+model CourseGroup {
+  courseId String
+  groupId  String
+
+  course Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  group  StudyGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([courseId, groupId])
+  @@index([groupId])
 }
 
 model Semester {
@@ -211,14 +301,32 @@ model TimetableSlot {
   endTime     String // "HH:MM", local time
   createdAt   DateTime @default(now())
 
-  course    Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  professor User           @relation(fields: [professorId], references: [id])
-  room      Room           @relation(fields: [roomId], references: [id])
-  semester  Semester       @relation(fields: [semesterId], references: [id])
+  course    Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  professor User                 @relation(fields: [professorId], references: [id])
+  room      Room                 @relation(fields: [roomId], references: [id])
+  semester  Semester             @relation(fields: [semesterId], references: [id])
   sessions  ClassSession[]
+  groups    TimetableSlotGroup[] // none = the whole course
 
   @@index([semesterId])
   @@index([courseId])
+}
+
+model TimetableSlotGroup {
+  slotId  String
+  groupId String
+
+  slot  TimetableSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  group StudyGroup    @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([slotId, groupId])
+  @@index([groupId])
+}
+
+/// GROUP enrollments follow the student's home group; MANUAL ones stay when the group changes.
+enum EnrollmentSource {
+  MANUAL
+  GROUP
 }
 
 model Enrollment {
@@ -227,6 +335,7 @@ model Enrollment {
   courseId   String
   enrolledAt DateTime         @default(now())
   status     EnrollmentStatus @default(ACTIVE)
+  source     EnrollmentSource @default(MANUAL)
 
   student User   @relation(fields: [studentId], references: [id])
   course  Course @relation(fields: [courseId], references: [id])
@@ -264,20 +373,33 @@ model ClassSession {
   security         Json? // the security settings the session was opened with (SecurityPolicyFactory)
   secondCheckAt    DateTime? // when the surprise second check starts (or started)
 
-  course            Course             @relation(fields: [courseId], references: [id])
-  professor         User               @relation(fields: [professorId], references: [id])
-  room              Room               @relation(fields: [roomId], references: [id])
-  timetableSlot     TimetableSlot?     @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
+  course            Course                    @relation(fields: [courseId], references: [id])
+  professor         User                      @relation(fields: [professorId], references: [id])
+  room              Room                      @relation(fields: [roomId], references: [id])
+  timetableSlot     TimetableSlot?            @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
   tokens            QrToken[]
   attendanceRecords AttendanceRecord[]
   scanAttempts      ScanAttempt[]
   secondChecks      SecondCheckConfirmation[]
   headcount         Headcount?
+  groups            SessionGroup[] // none = the whole course
 
   @@unique([timetableSlotId, date]) // generating the timetable twice never creates a session twice
   @@index([courseId, date])
   @@index([professorId, date]) // sessions: a professor's sessions of the day (GET /api/sessions/mine)
   @@index([status, endTime]) // sessions: find open sessions past endTime
+}
+
+/// The groups a session is for, copied from the timetable slot when the session is created.
+model SessionGroup {
+  sessionId String
+  groupId   String
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  group   StudyGroup   @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([sessionId, groupId])
+  @@index([groupId])
 }
 
 model QrToken {
@@ -298,15 +420,20 @@ enum SecurityLevel {
   STRICT
 }
 
-/// sessions module: the security level a professor chose for a course. No row = the default level.
+/// sessions module: the security level a professor chose for their sessions of a course. No row = the default level.
 /// Each session copies the resulting settings when it opens (ClassSession.security).
 model CourseSecurity {
-  courseId  String        @id
-  level     SecurityLevel @default(STANDARD)
-  overrides Json          @default("{}") // single settings changed from the level
-  updatedAt DateTime      @updatedAt
+  courseId    String
+  professorId String
+  level       SecurityLevel @default(STANDARD)
+  overrides   Json          @default("{}") // single settings changed from the level
+  updatedAt   DateTime      @updatedAt
 
-  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  professor User   @relation(fields: [professorId], references: [id], onDelete: Cascade)
+
+  @@id([courseId, professorId]) // two professors of one course keep their own rules
+  @@index([professorId])
 }
 
 /// sessions module: a student who was still in the room at the second check of a session.
@@ -330,6 +457,7 @@ enum AttendanceStatus {
   LATE
   ABSENT
   EXCUSED
+  COVERED // missed, but followed with another group in the same week (coveredBy); not an absence
 }
 
 // How a record was made: the student's QR scan, by hand by the professor, or by the system
@@ -364,9 +492,16 @@ model AttendanceRecord {
   riskScore    Int           @default(0)
   riskReasons  String[]      @default([])
 
+  homeGroupId String? // the student's home group at that moment; a later change does not alter old records
+  coveredById String? @unique // only COVERED: the visit that replaces this one. A visit replaces at most one session
+
   session  ClassSession @relation(fields: [sessionId], references: [id])
   student  User         @relation("StudentRecords", fields: [studentId], references: [id])
   markedBy User?        @relation("MarkedRecords", fields: [markedById], references: [id], onDelete: SetNull)
+
+  homeGroup StudyGroup?       @relation(fields: [homeGroupId], references: [id], onDelete: Restrict)
+  coveredBy AttendanceRecord? @relation("CoveredBy", fields: [coveredById], references: [id], onDelete: Restrict)
+  covers    AttendanceRecord? @relation("CoveredBy")
 
   justification Justification?
 
@@ -417,7 +552,7 @@ model ScanAttempt {
   latitude       Float?
   longitude      Float?
   accuracy       Float? // meters, as reported by the phone
-  distanceMeters Float? // from the room, when the geofence measured it
+  distanceMeters Float? // from the location's point, when the geofence measured it
   deviceHash     String?
   ip             String?
   createdAt      DateTime   @default(now())

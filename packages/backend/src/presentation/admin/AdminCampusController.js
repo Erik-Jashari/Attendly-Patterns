@@ -4,12 +4,16 @@ import { AuthGuard } from '../../common/auth/auth-guard.js';
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data duhet të jetë VVVV-MM-DD.');
 
 export const AdminCampusSchemas = Object.freeze({
-  room: z.object({
-    name: z.string().trim().min(1, 'Emri është i detyrueshëm.').max(40),
-    building: z.string().trim().max(80).nullish(),
+  location: z.object({
+    name: z.string().trim().min(1, 'Emri është i detyrueshëm.').max(80),
+    groupPrefix: z.string().trim().max(10).nullish(),
     latitude: z.number().min(-90).max(90).nullish(),
     longitude: z.number().min(-180).max(180).nullish(),
     radiusMeters: z.number().int().min(10).max(1000).optional(),
+  }),
+  room: z.object({
+    name: z.string().trim().min(1, 'Emri është i detyrueshëm.').max(40),
+    locationId: z.string().min(1, 'Zgjidhni lokacionin.').max(60),
     capacity: z.number().int().min(1).max(2000).nullish(),
   }),
   semester: z.object({
@@ -30,7 +34,7 @@ export const AdminCampusSchemas = Object.freeze({
   }),
 });
 
-/** /api/admin/rooms, /api/admin/semesters and /api/admin/audit */
+/** /api/admin/locations, /api/admin/rooms, /api/admin/semesters and /api/admin/audit */
 export class AdminCampusController {
   #campus;
   #audit;
@@ -43,6 +47,23 @@ export class AdminCampusController {
     this.#campus = campus;
     this.#audit = audit;
   }
+
+  listLocations = async (_req, res) => {
+    res.json(await this.#campus.listLocations());
+  };
+
+  createLocation = async (req, res) => {
+    res.status(201).json(await this.#campus.saveLocation(AuthGuard.actor(req), null, req.body));
+  };
+
+  updateLocation = async (req, res) => {
+    res.json(await this.#campus.saveLocation(AuthGuard.actor(req), req.params.id, req.body));
+  };
+
+  deleteLocation = async (req, res) => {
+    await this.#campus.deleteLocation(AuthGuard.actor(req), req.params.id);
+    res.status(204).end();
+  };
 
   listRooms = async (_req, res) => {
     res.json(await this.#campus.listRooms());

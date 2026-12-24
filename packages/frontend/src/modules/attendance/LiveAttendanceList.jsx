@@ -14,12 +14,14 @@ const STATUS_TEXT = {
   [AttendanceStatus.LATE]: 'Vonë',
   [AttendanceStatus.ABSENT]: 'Mungon',
   [AttendanceStatus.EXCUSED]: 'I arsyetuar',
+  [AttendanceStatus.COVERED]: 'Me grup tjetër',
 };
 const STATUS_BADGE = {
   [AttendanceStatus.PRESENT]: 'badge-ok',
   [AttendanceStatus.LATE]: 'badge-warn',
   [AttendanceStatus.ABSENT]: 'badge-danger',
   [AttendanceStatus.EXCUSED]: 'badge-info',
+  [AttendanceStatus.COVERED]: 'badge-info',
 };
 const isMarked = (record) => record?.status === AttendanceStatus.PRESENT || record?.status === AttendanceStatus.LATE;
 

@@ -5,7 +5,9 @@ import {
 } from '../../common/errors/domain-errors.js';
 import { AuditAction } from '../audit/AuditAction.js';
 
-/** Rooms (with the position the geofence check uses) and semesters (with holidays). */
+const DEFAULT_RADIUS_METERS = 60;
+
+/** Locations (with the position the geofence check uses), their rooms, and semesters (with holidays). */
 export class CampusAdminService {
   #campus;
   #audit;
@@ -20,17 +22,53 @@ export class CampusAdminService {
     this.#audit = audit;
   }
 
+  // ---------- locations ----------
+
+  async listLocations() {
+    const locations = await this.#campus.listLocations();
+    return locations.map(({ _count, ...location }) => ({ ...location, roomCount: _count.rooms }));
+  }
+
+  /** Pre: unique name; latitude and longitude both given or both empty. `locationId` null = new location. */
+  async saveLocation(actor, locationId, data) {
+    const fields = this.#locationFields(data);
+    const sameName = await this.#campus.findLocationByName(fields.name);
+    if (sameName && sameName.id !== locationId) throw new InvalidStateError(`Lokacioni ${fields.name} ekziston tashmë.`);
+    if (locationId && !(await this.#campus.findLocation(locationId))) throw new NotFoundError('Lokacioni nuk u gjet.');
+
+    const location = locationId
+      ? await this.#campus.updateLocation(locationId, fields)
+      : await this.#campus.createLocation(fields);
+    await this.#record(actor, AuditAction.LOCATION_SAVED, 'Location', location.id, fields);
+    return location;
+  }
+
+  async deleteLocation(actor, locationId) {
+    if (!(await this.#campus.findLocation(locationId))) throw new NotFoundError('Lokacioni nuk u gjet.');
+    try {
+      await this.#campus.deleteLocation(locationId);
+    } catch (err) {
+      if (err.code === 'P2003') throw new InvalidStateError('Lokacioni ka salla ose grupe dhe nuk mund të fshihet.');
+      throw err;
+    }
+    await this.#record(actor, AuditAction.LOCATION_DELETED, 'Location', locationId);
+  }
+
   // ---------- rooms ----------
 
   listRooms() {
     return this.#campus.listRooms();
   }
 
-  /** Pre: unique name; latitude and longitude both given or both empty. `roomId` null = new room. */
+  /** Pre: the location exists and has no other room with this name. `roomId` null = new room. */
   async saveRoom(actor, roomId, data) {
     const fields = this.#roomFields(data);
-    const sameName = await this.#campus.findRoomByName(fields.name);
-    if (sameName && sameName.id !== roomId) throw new InvalidStateError(`Salla ${fields.name} ekziston tashmë.`);
+    const location = await this.#campus.findLocation(fields.locationId);
+    if (!location) throw new NotFoundError('Lokacioni nuk u gjet.');
+    const sameName = await this.#campus.findRoomByName(location.id, fields.name);
+    if (sameName && sameName.id !== roomId) {
+      throw new InvalidStateError(`Salla ${fields.name} ekziston tashmë në ${location.name}.`);
+    }
     if (roomId && !(await this.#campus.findRoom(roomId))) throw new NotFoundError('Salla nuk u gjet.');
 
     const room = roomId ? await this.#campus.updateRoom(roomId, fields) : await this.#campus.createRoom(fields);
@@ -84,23 +122,28 @@ export class CampusAdminService {
     await this.#record(actor, AuditAction.SEMESTER_DELETED, 'Semester', semesterId);
   }
 
-  #roomFields({ name, building, latitude, longitude, radiusMeters, capacity }) {
+  #roomFields({ name, locationId, capacity }) {
     if (!name?.trim()) throw new InvalidInputError('Emri i sallës është i detyrueshëm.');
+    if (!locationId) throw new InvalidInputError('Zgjidhni lokacionin e sallës.');
+    return { name: name.trim(), locationId, capacity: capacity ?? null };
+  }
+
+  #locationFields({ name, groupPrefix, latitude, longitude, radiusMeters }) {
+    if (!name?.trim()) throw new InvalidInputError('Emri i lokacionit është i detyrueshëm.');
     const hasLat = latitude !== null && latitude !== undefined;
     const hasLng = longitude !== null && longitude !== undefined;
     if (hasLat !== hasLng) throw new InvalidInputError('Jepni edhe gjerësinë edhe gjatësinë gjeografike, ose asnjërën.');
     if (hasLat && (Math.abs(latitude) > 90 || Math.abs(longitude) > 180)) {
       throw new InvalidInputError('Koordinatat nuk janë të vlefshme.');
     }
-    const radius = radiusMeters ?? 50;
+    const radius = radiusMeters ?? DEFAULT_RADIUS_METERS;
     if (!Number.isInteger(radius) || radius < 10 || radius > 1000) throw new InvalidInputError('Rrezja duhet të jetë 10–1000 m.');
     return {
       name: name.trim(),
-      building: building?.trim() || null,
+      groupPrefix: groupPrefix?.trim() ?? '',
       latitude: hasLat ? latitude : null,
       longitude: hasLng ? longitude : null,
       radiusMeters: radius,
-      capacity: capacity ?? null,
     };
   }
 
