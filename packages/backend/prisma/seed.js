@@ -78,6 +78,8 @@ await group('GFE', ferizaj); // Ferizaj has no directions yet
 
 await upsert('user', person('dev-admin', 'Test', 'Administratori', 'ADMIN'));
 await upsert('user', person('dev-professor', 'Test', 'Profesori', 'PROFESSOR', { title: 'Prof. Dr.', department: departmentName, departmentId: department.id }));
+// Holds the exercises JAVA301U.
+await upsert('user', person('dev-assistant', 'Test', 'Asistenti', 'PROFESSOR', { staffType: 'ASSISTANT', department: departmentName, departmentId: department.id }));
 await upsert('user', person('dev-professor-2', 'Dytë', 'Profesori', 'PROFESSOR', { title: 'Dr.', department: departmentName, departmentId: department.id }));
 const student = (n) => ({ studentNumber: `2400${n}`, program: 'Shkenca Kompjuterike', yearOfStudy: 2 });
 await upsert('user', person('dev-student', 'Test', 'Studenti', 'STUDENT', student(1)));
@@ -92,6 +94,7 @@ const semester = {
   name: '2026/27 Dimëror',
   startDate: new Date('2026-10-01T00:00:00Z'),
   endDate: new Date('2027-01-31T00:00:00Z'),
+  teachingWeeks: 18, // more than the usual 12, so there are lessons until the end of January
   holidays: [new Date('2026-12-25T00:00:00Z'), new Date('2027-01-01T00:00:00Z')],
 };
 await upsert('semester', semester);
@@ -123,12 +126,14 @@ await db.course.upsert({
 // Scanning rules of DEV101: Standard (5 s codes, two in a row) with location off, so a scan
 // works from anywhere. The professor changes them under "Rregullat e skanimit".
 const security = { level: 'STANDARD', overrides: { location: false } };
-const saveSecurity = (courseId, professorId) =>
-  db.courseSecurity.upsert({
+const saveSecurity = (courseId, professorId, absenceLimit = 'COURSE') => {
+  const data = { ...security, absenceLimit, ownMaxAbsences: null };
+  return db.courseSecurity.upsert({
     where: { courseId_professorId: { courseId, professorId } },
-    create: { courseId, professorId, ...security },
-    update: security,
+    create: { courseId, professorId, ...data },
+    update: data,
   });
+};
 await saveSecurity(course.id, 'dev-professor');
 
 // The third student enrolled at the semester start and has no phone yet: their first scan is a late
@@ -279,7 +284,8 @@ for (let weeksAgo = 5; weeksAgo >= 1; weeksAgo -= 1) {
 const groupStudents = { 'dev-g1a': 'G1a', 'dev-g6a': 'G6a', 'dev-g2a': 'G2a', 'dev-gfe': 'GFE' };
 let number = 11;
 for (const [id, groupName] of Object.entries(groupStudents)) {
-  await upsert('user', person(id, 'Studenti', groupName, 'STUDENT', { ...student(number), program: null, yearOfStudy: 3, homeGroupId: groups[groupName] }));
+  const extra = { program: null, yearOfStudy: 3, homeGroupId: groups[groupName], paymentOverdue: id === 'dev-g1a' };
+  await upsert('user', person(id, 'Studenti', groupName, 'STUDENT', { ...student(number), ...extra }));
   number += 1;
 }
 
@@ -288,7 +294,7 @@ for (const [id, groupName] of Object.entries(groupStudents)) {
 const groupCourses = [
   { id: 'dev-dss', code: 'DSS301', name: 'Dizajni i Sistemit të Softuerit', professorIds: ['dev-professor', 'dev-professor-2'], groupNames: ['G1a', 'G6a', 'G2a', 'GFE'] },
   { id: 'dev-java', code: 'JAVA301', name: 'Entry to Java', professorIds: ['dev-professor-2'], groupNames: ['G1a', 'G6a'] },
-  { id: 'dev-java-ex', code: 'JAVA301U', name: 'Entry to Java (ushtrime)', professorIds: ['dev-professor-2'], groupNames: ['G1a', 'G6a'] },
+  { id: 'dev-java-ex', code: 'JAVA301U', name: 'Entry to Java (ushtrime)', professorIds: ['dev-assistant'], groupNames: ['G1a', 'G6a'] },
 ];
 for (const { professorIds, groupNames, ...fields } of groupCourses) {
   const data = { ...course, ...fields, professors: { connect: professorIds.map((id) => ({ id })) } };
@@ -308,6 +314,15 @@ for (const { professorIds, groupNames, ...fields } of groupCourses) {
   }
 }
 
+// Two professors share DSS301: dev-professor uses the course's absence limit, dev-professor-2 has none.
+await saveSecurity('dev-dss', 'dev-professor-2', 'NONE');
+
+// dev-g2a is banned from dev-professor-2's sessions of DSS301 (dev-dss-today is one), not from dev-professor's.
+await db.courseBan.deleteMany({ where: { courseId: { startsWith: 'dev-' } } });
+await db.courseBan.create({
+  data: { courseId: 'dev-dss', professorId: 'dev-professor-2', studentId: 'dev-g2a', reason: 'Ka penguar mësimin disa herë.' },
+});
+
 const groupSlot = async (id, weekday, startTime, endTime, roomId, courseId, professorId, groupNames) => {
   await upsert('timetableSlot', { ...slot(id, weekday, startTime, endTime, roomId), courseId, professorId });
   await db.timetableSlotGroup.deleteMany({ where: { slotId: id } });
@@ -317,7 +332,9 @@ await groupSlot('dev-slot-dss-tue', 2, '10:00', '11:30', 'dev-room-d101', 'dev-d
 await groupSlot('dev-slot-dss-thu', 4, '10:00', '11:30', 'dev-room-d101', 'dev-dss', 'dev-professor-2', ['G6a']);
 await groupSlot('dev-slot-dss-fri', 5, '10:00', '11:30', 'dev-room-f-d101', 'dev-dss', 'dev-professor-2', ['GFE']);
 await groupSlot('dev-slot-java', 3, '10:00', '11:30', 'dev-room-d102', 'dev-java', 'dev-professor-2', ['G1a', 'G6a']);
-await groupSlot('dev-slot-java-ex', 3, '11:45', '12:30', 'dev-room-d102', 'dev-java-ex', 'dev-professor-2', ['G1a', 'G6a']);
+await groupSlot('dev-slot-java-ex', 3, '11:45', '12:30', 'dev-room-d102', 'dev-java-ex', 'dev-assistant', ['G1a', 'G6a']);
+// Sessions generated before the assistant took over the exercises.
+await db.classSession.updateMany({ where: { timetableSlotId: 'dev-slot-java-ex', status: 'SCHEDULED' }, data: { professorId: 'dev-assistant' } });
 
 // Start again from no scans in the sessions below. The covered records go first: they point to a visit.
 const groupSessionIds = { in: ['dev-dss-tue', 'dev-dss-thu', 'dev-dss-fri', 'dev-dss-today'] };
@@ -386,6 +403,43 @@ await groupSession(
   ['G1a', 'G2a'],
 );
 
+// DEV101 is moved next week only: from Monday 10:00 in A1 to Tuesday 14:00 in B2.
+const nextWeek = (dayOffset, hour = 0, minute = 0) =>
+  new Date(mondayThisWeek.getFullYear(), mondayThisWeek.getMonth(), mondayThisWeek.getDate() + 7 + dayOffset, hour, minute);
+const utcDay = (date) => new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+const nextMonday = utcDay(nextWeek(0));
+// The session may exist already, from an earlier seed or from "Gjenero seancat".
+const replaced = { timetableSlotId: 'dev-slot-mon', originalDate: nextMonday };
+await db.justification.deleteMany({ where: { record: { session: replaced } } });
+await db.attendanceRecord.deleteMany({ where: { session: replaced } });
+await db.qrToken.deleteMany({ where: { session: replaced } });
+await db.classSession.deleteMany({ where: replaced });
+await db.timetableMove.deleteMany({ where: { slotId: 'dev-slot-mon' } });
+const move = await db.timetableMove.create({
+  data: {
+    slotId: 'dev-slot-mon',
+    firstWeek: nextMonday,
+    lastWeek: nextMonday,
+    weekday: 2,
+    startTime: '14:00',
+    endTime: '15:30',
+    roomId: 'dev-room-b2',
+  },
+});
+await db.classSession.create({
+  data: {
+    ...replaced,
+    moveId: move.id,
+    courseId: course.id,
+    professorId: 'dev-professor',
+    roomId: 'dev-room-b2',
+    date: utcDay(nextWeek(1)),
+    startTime: nextWeek(1, 14),
+    endTime: nextWeek(1, 15, 30),
+    lateAfterMinutes: course.lateAfterMinutes,
+  },
+});
+
 // Start every test run with an empty bell.
 await db.notification.deleteMany({ where: { userId: { startsWith: 'dev-' } } });
 
@@ -393,5 +447,5 @@ await Database.disconnect();
 console.log(`Seeded: one session for today, one closed two days ago and ${historyIds.length} closed in the last weeks.`);
 console.log('Log in (password: attendly123) as');
 console.log('dev-admin@attendly.test, dev-professor@attendly.test or dev-student@attendly.test.');
-console.log('With groups: dev-professor-2, dev-g1a, dev-g6a, dev-g2a and dev-gfe (@attendly.test).');
+console.log('With groups: dev-professor-2, dev-assistant, dev-g1a, dev-g6a, dev-g2a and dev-gfe (@attendly.test).');
 console.log('The admin must set up 2FA (an authenticator app) at the first login.');

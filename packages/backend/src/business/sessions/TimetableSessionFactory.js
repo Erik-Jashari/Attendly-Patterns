@@ -21,6 +21,7 @@
  * @property {string} roomId
  * @property {string} timetableSlotId
  * @property {Date} date
+ * @property {Date} originalDate the lesson's normal day; stays the same if the session is moved
  * @property {Date} startTime
  * @property {Date} endTime
  * @property {number} lateAfterMinutes
@@ -33,7 +34,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Factory (design pattern): turns the weekly timetable into the concrete ClassSessions of a
  * semester, one per slot per matching weekday, skipping holidays and days before `from`.
  * It only computes the list; SessionsRepository.createSessions() saves it and skips sessions that
- * already exist (unique timetableSlotId + date), so generating twice never creates duplicates.
+ * already exist (unique timetableSlotId + originalDate), so generating twice never creates duplicates.
  */
 export class TimetableSessionFactory {
   /** "HH:MM" (00:00–23:59) */
@@ -62,6 +63,7 @@ export class TimetableSessionFactory {
           roomId: slot.roomId,
           timetableSlotId: slot.id,
           date: day,
+          originalDate: day,
           startTime: TimetableSessionFactory.at(day, slot.startTime),
           endTime: TimetableSessionFactory.at(day, slot.endTime),
           lateAfterMinutes: slot.lateAfterMinutes,

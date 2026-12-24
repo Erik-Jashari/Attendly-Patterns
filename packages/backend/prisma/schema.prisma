@@ -21,6 +21,12 @@ enum UserRole {
   ADMIN
 }
 
+/// What a user with the role PROFESSOR is called. Both have the same permissions.
+enum StaffType {
+  PROFESSOR
+  ASSISTANT
+}
+
 enum EnrollmentStatus {
   ACTIVE
   DROPPED
@@ -47,12 +53,14 @@ model User {
   totpLastStep        Int? // time step of the last accepted 2FA code: the same code cannot be used twice
 
   // Student only
-  studentNumber String? @unique
-  program       String? // free text from before the groups; the home group replaces it
-  yearOfStudy   Int?
-  homeGroupId   String? // the student is enrolled in all courses of this group
+  studentNumber  String? @unique
+  program        String? // free text from before the groups; the home group replaces it
+  yearOfStudy    Int?
+  homeGroupId    String? // the student is enrolled in all courses of this group
+  paymentOverdue Boolean @default(false) // behind on payment; only the student and the admin may see it
 
   // Professor only
+  staffType    StaffType @default(PROFESSOR) // means nothing for the other roles
   title        String?
   department   String? // free text from before the Department table
   departmentId String?
@@ -71,6 +79,8 @@ model User {
   passkey           Passkey?
   scanAttempts      ScanAttempt[]
   secondChecks      SecondCheckConfirmation[]
+  bans              CourseBan[]               @relation("StudentBans")
+  givenBans         CourseBan[]               @relation("ProfessorBans")
 
   reviewedJustifications Justification[]      @relation("ReviewedJustifications")
   justifications         Justification[]      @relation("StudentJustifications")
@@ -174,6 +184,7 @@ model Course {
   justifications Justification[]
   security       CourseSecurity[]
   groups         CourseGroup[]
+  bans           CourseBan[]
 
   @@index([semesterId])
 }
@@ -207,6 +218,7 @@ model Room {
   location       Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   sessions       ClassSession[]
   timetableSlots TimetableSlot[]
+  timetableMoves TimetableMove[]
 
   @@unique([locationId, name]) // D101 may exist in two locations
 }
@@ -278,11 +290,12 @@ model CourseGroup {
 }
 
 model Semester {
-  id        String     @id @default(uuid())
-  name      String     @unique // e.g. "2026/27 Dimëror"
-  startDate DateTime   @db.Date
-  endDate   DateTime   @db.Date
-  holidays  DateTime[] @db.Date // no sessions are generated on these days
+  id            String     @id @default(uuid())
+  name          String     @unique // e.g. "2026/27 Dimëror"
+  startDate     DateTime   @db.Date
+  endDate       DateTime   @db.Date
+  teachingWeeks Int        @default(12) // sessions are created for this many weeks from startDate; endDate can be later (exams)
+  holidays      DateTime[] @db.Date // no sessions are generated on these days
 
   courses        Course[]
   timetableSlots TimetableSlot[]
@@ -307,9 +320,30 @@ model TimetableSlot {
   semester  Semester             @relation(fields: [semesterId], references: [id])
   sessions  ClassSession[]
   groups    TimetableSlotGroup[] // none = the whole course
+  moves     TimetableMove[]
 
   @@index([semesterId])
   @@index([courseId])
+}
+
+/// sessions module: a lesson held on another day, time or room for some weeks. After lastWeek it is back at
+/// its normal time. Kept as a rule, so sessions created later in those weeks are moved as well.
+model TimetableMove {
+  id        String    @id @default(uuid())
+  slotId    String
+  firstWeek DateTime  @db.Date // Monday of the first moved week
+  lastWeek  DateTime? @db.Date // Monday of the last moved week; empty = the rest of the semester
+  weekday   Int // the new day, ISO: 1 = Monday … 7 = Sunday
+  startTime String // "HH:MM", local time
+  endTime   String // "HH:MM", local time
+  roomId    String
+  createdAt DateTime  @default(now())
+
+  slot     TimetableSlot  @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  room     Room           @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  sessions ClassSession[]
+
+  @@index([slotId])
 }
 
 model TimetableSlotGroup {
@@ -336,6 +370,8 @@ model Enrollment {
   enrolledAt DateTime         @default(now())
   status     EnrollmentStatus @default(ACTIVE)
   source     EnrollmentSource @default(MANUAL)
+
+  overLimitNotifiedAt DateTime? // when the professor was told that the student is over the absence limit
 
   student User   @relation(fields: [studentId], references: [id])
   course  Course @relation(fields: [courseId], references: [id])
@@ -366,6 +402,8 @@ model ClassSession {
   status      SessionStatus @default(SCHEDULED)
 
   timetableSlotId  String? // empty for a one-off session created by the admin
+  originalDate     DateTime? @db.Date // the lesson's normal day, also when moved; always set together with timetableSlotId
+  moveId           String? // set while the session is moved ("E zhvendosur")
   lateAfterMinutes Int       @default(15) // copied from the course when the session is created
   openedAt         DateTime?
   closedAt         DateTime?
@@ -377,6 +415,7 @@ model ClassSession {
   professor         User                      @relation(fields: [professorId], references: [id])
   room              Room                      @relation(fields: [roomId], references: [id])
   timetableSlot     TimetableSlot?            @relation(fields: [timetableSlotId], references: [id], onDelete: SetNull)
+  move              TimetableMove?            @relation(fields: [moveId], references: [id], onDelete: SetNull)
   tokens            QrToken[]
   attendanceRecords AttendanceRecord[]
   scanAttempts      ScanAttempt[]
@@ -384,7 +423,7 @@ model ClassSession {
   headcount         Headcount?
   groups            SessionGroup[] // none = the whole course
 
-  @@unique([timetableSlotId, date]) // generating the timetable twice never creates a session twice
+  @@unique([timetableSlotId, originalDate]) // the timetable never creates a session twice, even after it moved
   @@index([courseId, date])
   @@index([professorId, date]) // sessions: a professor's sessions of the day (GET /api/sessions/mine)
   @@index([status, endTime]) // sessions: find open sessions past endTime
@@ -420,6 +459,13 @@ enum SecurityLevel {
   STRICT
 }
 
+/// The absence limit a professor uses in a course.
+enum AbsenceLimitType {
+  COURSE // Course.maxAbsences
+  OWN // CourseSecurity.ownMaxAbsences
+  NONE // absences are recorded, but nobody is warned
+}
+
 /// sessions module: the security level a professor chose for their sessions of a course. No row = the default level.
 /// Each session copies the resulting settings when it opens (ClassSession.security).
 model CourseSecurity {
@@ -427,13 +473,34 @@ model CourseSecurity {
   professorId String
   level       SecurityLevel @default(STANDARD)
   overrides   Json          @default("{}") // single settings changed from the level
-  updatedAt   DateTime      @updatedAt
+
+  absenceLimit   AbsenceLimitType @default(COURSE)
+  ownMaxAbsences Int? // only with OWN
+
+  updatedAt DateTime @updatedAt
 
   course    Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
   professor User   @relation(fields: [professorId], references: [id], onDelete: Cascade)
 
   @@id([courseId, professorId]) // two professors of one course keep their own rules
   @@index([professorId])
+}
+
+/// A student a professor banned from their own sessions of a course. Lifting the ban deletes the row;
+/// the audit log keeps both. Other professors' sessions of the course are not affected.
+model CourseBan {
+  courseId    String
+  professorId String
+  studentId   String
+  reason      String // 3–300 characters; the student sees it
+  createdAt   DateTime @default(now())
+
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  professor User   @relation("ProfessorBans", fields: [professorId], references: [id], onDelete: Cascade)
+  student   User   @relation("StudentBans", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([courseId, professorId, studentId])
+  @@index([studentId])
 }
 
 /// sessions module: a student who was still in the room at the second check of a session.

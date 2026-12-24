@@ -241,7 +241,7 @@ class FakeSessionsRepository {
     let count = 0;
     for (const data of rows) {
       const duplicate = [...this.sessions.values()].some(
-        (s) => s.timetableSlotId === data.timetableSlotId && s.date.getTime() === data.date.getTime(),
+        (s) => s.timetableSlotId === data.timetableSlotId && s.originalDate?.getTime() === data.originalDate.getTime(),
       );
       if (duplicate) continue;
       await this.createSession(data);
@@ -1004,6 +1004,11 @@ test('TimetableSessionFactory: one session per matching weekday, holidays skippe
   assert.deepEqual(first.startTime, new Date(2026, 9, 7, 10, 0)); // local time
   assert.deepEqual(first.endTime, new Date(2026, 9, 7, 11, 30));
   assert.equal(first.lateAfterMinutes, 10);
+});
+
+test('TimetableSessionFactory: each session remembers the normal day of its lesson', () => {
+  const [session] = new TimetableSessionFactory().create(SEMESTER, [slot()], day('2026-10-01'));
+  assert.deepEqual(session.originalDate, day('2026-10-07'));
 });
 
 test('TimetableSessionFactory: nothing before `from`, a Sunday slot uses ISO weekday 7', () => {

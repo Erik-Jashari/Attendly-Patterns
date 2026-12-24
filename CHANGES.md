@@ -17,6 +17,7 @@ This file is updated after each phase of the work.
 | 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
 | 8 | Sessions: security levels, faster codes, floating QR, second check | ✅ Done |
 | 9 | Locations, departments and groups | 🔨 Step 1 (shared base), groups (Part A) and timetable and reports (Part B) done; the list per session in PDF and CSV is open |
+| 10 | Professor rules: assistants, bans, payment warning, automatic timetable | 🔨 Database (Step 2) done; Part C and Part D next |
 
 ---
 
@@ -529,6 +530,22 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 
 ---
 
+## Phase 10: Professor rules, bans, payments and the automatic timetable
+
+The rules are in `docs/attendly-professor-rules-prompt.md`.
+
+### Step 2: ready in the database, used by the next parts
+Nothing changes for users yet.
+- **Assistants**: `User.staffType`. The role stays `PROFESSOR`, so the permissions are the same.
+- **Bans**: `CourseBan`, one row per course, professor and student. Lifting a ban deletes the row; the audit log keeps the history.
+- **Payment**: `User.paymentOverdue`, yes or no. Only the student and the admin may see it, so never return it to a professor.
+- **Teaching weeks**: `Semester.teachingWeeks`, 12 for a new semester. Generating still uses the end date until Part D.
+- **Moved lessons**: `TimetableMove` is the rule (which weeks, new day, time and room), and `ClassSession.moveId` marks each moved session.
+- **`ClassSession.originalDate`** is the lesson's normal day and stays the same when a session moves. A session is unique by lesson and original date. **Code that creates a session with a `timetableSlotId` must set it**, or the database cannot stop duplicates. `TimetableSessionFactory` does.
+- **Absence limits**: `CourseSecurity.absenceLimit` (`COURSE`, `OWN` with `ownMaxAbsences`, or `NONE`). `Enrollment.overLimitNotifiedAt` is for telling the professor only once.
+
+---
+
 ## Design patterns
 
 | Pattern | Where | Problem it solves |
@@ -573,6 +590,7 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 | `20261224180000_reports_headcount` | `Headcount` (the professor's last count of a session, with the number of marked students at that moment) |
 | `20261224210000_attendance_check_out_spot_check` | `AttendanceRecord` gets `leftAt` (the exit scan) and `calledAt` (answered in a name check), both optional |
 | `20261224230000_locations_groups` | `Location` (each different building became one, its circle covering its rooms' old circles; a room without a building but with a GPS point got its own), `Department` (from the professors' text), `StudyYear`, `Direction`, `StudyGroup`, `CourseGroup`, `TimetableSlotGroup`, `SessionGroup`; `User` gets `homeGroupId` and `departmentId`, `Enrollment` gets `source`, `AttendanceRecord` gets `homeGroupId`, `coveredById` and status `COVERED`; `CourseSecurity` is per course and professor (copied to every professor of the course; rules of a course nobody ever taught are dropped) |
+| `20261225000000_professor_rules` | `CourseBan`, `TimetableMove`; `User` gets `staffType` and `paymentOverdue`, `Semester` gets `teachingWeeks` (existing semesters keep their full length), `ClassSession` gets `originalDate` (filled from the date for timetable sessions) and `moveId`, `CourseSecurity` gets `absenceLimit` and `ownMaxAbsences`, `Enrollment` gets `overLimitNotifiedAt` |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -613,6 +631,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Part B: `POST /api/sessions`, and `POST` and `PUT /api/sessions/timetable`, take `groupIds`. When the same lesson exists, `POST` answers with that one after adding the groups. `GET /api/reports/courses/:id` has only the professor's own groups in `students` (each with `group` and `visits`), and new `groups` and `guests`; `GET /api/justifications` has only the students of the professor's groups, with `student.homeGroup`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
+7. For the professor rules (run `npm run db:migrate` and `npm run db:generate` first) the seed adds `dev-assistant`, who holds JAVA301U; `dev-g2a`, banned by `dev-professor-2` in DSS301; `dev-g1a`, behind on payment; next Monday's DEV101 lesson moved to Tuesday 14:00 in B2; and no absence limit for `dev-professor-2` in DSS301.
 
 ## Known limitations
 

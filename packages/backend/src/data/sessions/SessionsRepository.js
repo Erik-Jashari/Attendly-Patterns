@@ -132,7 +132,7 @@ export class SessionsRepository {
 
   /**
    * Creates many sessions of timetable slots at once, each with its slot's groups; a session whose
-   * (timetableSlotId, date) already exists is skipped.
+   * (timetableSlotId, originalDate) already exists is skipped.
    * @returns {Promise<number>} how many were created
    */
   async createSessions(rows) {
