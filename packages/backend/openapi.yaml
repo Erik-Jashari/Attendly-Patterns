@@ -483,7 +483,8 @@ paths:
 
         `token` is the QR code's content, or two consecutive codes joined with `~` when the session
         needs two in a row. During the second check an already marked student scans again and gets
-        their record back with `secondCheck: true`.
+        their record back with `secondCheck: true`. In a session with the exit scan on, a marked student's later
+        scan (at least a minute after the last one) stores `leftAt` and answers with `checkOut: true`.
       requestBody:
         required: true
         content:
@@ -691,6 +692,31 @@ paths:
         '201': { description: 'code (12 bytes, base64url), broadcastMs' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
+  /api/attendance/sessions/{id}/spot-check:
+    post:
+      tags: [attendance]
+      summary: Picks at most three marked students for the professor to call by name
+      description: Only for an open session whose rules have the name check. Students who already answered, or left, are not picked.
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: The names, content: { application/json: { example: [{ recordId: '…', student: { firstName: 'Arta', lastName: 'Krasniqi' } }] } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/attendance/records/{id}/spot-check:
+    post:
+      tags: [attendance]
+      summary: Whether the called student answered; if not, the record becomes ABSENT
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [answered], properties: { answered: { type: boolean } } }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/attendance/sessions/{id}/records:
     post:
       tags: [attendance]

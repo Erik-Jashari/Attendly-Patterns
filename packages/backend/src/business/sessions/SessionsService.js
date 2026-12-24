@@ -201,7 +201,9 @@ export class SessionsService extends ISessionsService {
       throw new InvalidTokenError();
     }
     if (session.security?.twoCodes && !SessionsService.#inARow(rows)) throw new InvalidTokenError();
-    if (!session.isScanWindowOpen(now) && !session.isSecondCheckRunning(now)) {
+    // Marked students still scan during the second check and on the way out; attendance refuses new ones.
+    const repeatScans = session.security?.checkOut || session.isSecondCheckRunning(now);
+    if (!session.isScanWindowOpen(now) && !repeatScans) {
       throw new InvalidTokenError(ScanRejectMessages[ScanRejectReason.SCAN_CLOSED], ScanRejectReason.SCAN_CLOSED);
     }
     return session;

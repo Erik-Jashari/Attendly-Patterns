@@ -1,6 +1,6 @@
 # Attendance anti-cheat: what was built
 
-23 December 2026 · attendance module (Albion) · based on [plan.md](plan.md)
+24 December 2026 · attendance module (Albion) · based on [plan.md](plan.md)
 
 ## In short
 
@@ -23,7 +23,7 @@ If an open class asks for face, fingerprint or PIN, the student first confirms w
 | --- | --- | --- | --- |
 | 1 | `ActiveStudentRule` | The account is not active | |
 | 2 | `EnrollmentRule` | Not enrolled in the course | |
-| 3 | `DuplicateScanRule` | Already marked in this session | |
+| 3 | `DuplicateScanRule` | Already marked in this session (except in the second check and on the way out) | |
 | 4 | `SignatureRule` (new) | No key, or a wrong signature | |
 | 5 | `ChallengeRule` (new) | Challenge unknown, used or expired | |
 | 6 | `EarlierAttemptsRule` (new) | Never | 20 after an attempt outside the room, 40 after one on another or someone else's phone (same session) |
@@ -41,6 +41,8 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 - **Camera only:** the box for typing the code is gone, because a code is easy to forward as text. If a camera does not work, the professor marks the student by hand.
 - **GPS cap:** the phone reports its own error, so only 25 m of it counts. 140 m from a 50 m room with a claimed error of 100 m now needs review; before, it was present.
 - **Late registration:** the 14 days start at the semester start or the student's enrollment, whichever is later. A reset phone follows the same rule.
+- **Name check** (`SpotCheckService.js`): picks a few students who scanned, more often those with risk points, for the professor to call. Who does not answer is marked absent.
+- **Exit scan** (`AttendanceService.scan`): with "Skanim në dalje" on, a marked student's later scan stores when they left. The status does not change.
 - **Review:** the professor sees **"Për shqyrtim"** in the live list, during and after the session. Confirm keeps the status. Reject needs a note, marks the student absent and forgets the phone if that scan registered it. Both are in the audit log.
 
 ## For the other modules
@@ -52,17 +54,19 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 ## What was tested
 
-- 285 backend and 10 frontend tests; CI runs both.
+- 362 backend and 21 frontend tests; CI runs both.
+- **A full class at once:** 300 made-up students scanning within 15 s and all at the same instant, every scan accepted (numbers in `CHANGES.md`, "Load test").
+- A real Android phone on the hosted site (24 December): Strikt without location, passkey, Bluetooth on and off.
 - Passkeys in headless Edge with a simulated phone unlock, on a temporary database: first time, second check, unlock refused, device reset. On the hosted site with a real iPhone and Android: creating the passkey and using it again, two codes in a row, and the second check.
 - The real app and pages in headless Edge: scan, review and rejection on PostgreSQL 18; the GPS cap (faked location) and late registration on a temporary database.
 - By hand: a second student in the same browser was refused as `DEVICE_SHARED`.
-- **Not confirmed yet:** an accepted scan with location inside a real room, and a full class scanning at once.
+- **Not confirmed yet:** an accepted scan with location inside a real room, and a full class with real phones.
 
 ## What it does not stop
 
-- **A forwarded QR code** when "require location" is off: a friend at home scans with their own registered phone. Location is off by default. 5 s codes and two codes in a row are still open (sessions module).
+- **A forwarded QR code** when the location check is off (always on Relaxed, and wherever the room has no GPS position): 5-second codes and two codes in a row stop a forwarded photo, but a friend at home on a **live video call** can still scan with their own registered phone. Standard and Strict check the location.
 - **A second browser or private tab** in the first 14 days, for a student with no phone yet. A website cannot recognise the hardware. An app could, but only if scanning on the website is switched off, so that waits until the university adopts Attendly.
-- **A fake GPS app**, and **a friend holding your unlocked phone**. The headcount (on for Strict) shows that somebody is missing, but not who.
+- **A fake GPS app**, and **a friend holding your unlocked phone**. The headcount (on for Strict) shows that somebody is missing, and the name check (also Strict) helps to find who.
 - **A review left open:** the new phone stays registered until the professor decides. Settle reviews before the next session.
 - Clearing browser data deletes the key (Safari may do it after about a week without a visit). The student then needs a device reset.
 - **A passkey does not prove presence:** someone at home can unlock their own phone. Location, the fast codes and the second check cover that. Anyone who knows the phone's PIN can also pass.

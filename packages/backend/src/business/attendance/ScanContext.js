@@ -22,6 +22,7 @@ export class ScanContext {
    * @param {string} [data.payload] the text the signature must cover
    * @param {string | null} [data.ip]
    * @param {boolean} [data.secondCheck] the session's second check is running
+   * @param {boolean} [data.checkOut] a marked student scans on the way out
    */
   constructor({
     studentId,
@@ -36,6 +37,7 @@ export class ScanContext {
     payload = '',
     ip = null,
     secondCheck = false,
+    checkOut = false,
   }) {
     this.studentId = studentId;
     this.session = session;
@@ -49,6 +51,7 @@ export class ScanContext {
     this.payload = payload;
     this.ip = ip;
     this.secondCheck = secondCheck;
+    this.checkOut = checkOut;
     Object.freeze(this);
   }
 }

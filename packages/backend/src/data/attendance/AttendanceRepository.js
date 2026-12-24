@@ -201,6 +201,24 @@ export class AttendanceRepository {
     return count === 1;
   }
 
+  /** @returns {Promise<boolean>} false if the student is not (or no longer) marked as there */
+  saveLeft(id, leftAt) {
+    return this.#updateIfThere(id, { leftAt });
+  }
+
+  /** @returns {Promise<boolean>} false if the student is not (or no longer) marked as there */
+  saveCalled(id, calledAt) {
+    return this.#updateIfThere(id, { calledAt });
+  }
+
+  async #updateIfThere(id, data) {
+    const { count } = await this.#db.attendanceRecord.updateMany({
+      where: { id, status: { in: ['PRESENT', 'LATE'] } },
+      data,
+    });
+    return count === 1;
+  }
+
   // ---------- devices ----------
 
   findDeviceByStudent(studentId) {

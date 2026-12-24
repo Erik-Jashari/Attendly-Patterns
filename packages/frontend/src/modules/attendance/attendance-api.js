@@ -78,6 +78,16 @@ export function reviewRecord(recordId, decision, note) {
   return request(`/api/attendance/records/${encodeURIComponent(recordId)}/review`, json('POST', { decision, note }), 'Shqyrtimi dështoi.');
 }
 
+/** The names to call now (at most a few). @returns {Promise<Array<{recordId: string, student: {firstName: string, lastName: string}}>>} */
+export function pickSpotCheck(sessionId) {
+  return request(sessionUrl(sessionId, '/spot-check'), { method: 'POST' });
+}
+
+/** @param {boolean} answered false = the student did not answer and is marked absent */
+export async function answerSpotCheck(recordId, answered) {
+  await request(`/api/attendance/records/${encodeURIComponent(recordId)}/spot-check`, json('POST', { answered }));
+}
+
 /** A one-time value that the next scan must sign; valid for 30 seconds. @returns {Promise<string>} */
 export async function getScanChallenge() {
   return (await request('/api/attendance/challenge', { method: 'POST' }, 'Skanimi dështoi.')).challenge;

@@ -369,6 +369,8 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | Location checked | no | yes | yes |
 | Surprise second check | no | no | yes |
 | Headcount | no | no | yes |
+| Name check | no | no | yes |
+| Exit scan | no | no | no |
 | Face, fingerprint or PIN | no | no | yes |
 | List of unusual scans | hidden | shown | shown |
 | Bluetooth from the professor's laptop | no | yes | yes |
@@ -376,7 +378,7 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | Floating QR window | yes | yes | yes |
 
 - Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
-- Checks that are not built yet (campus network, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- Checks that are not built yet (campus network, deciding every unusual scan) are shown greyed with the reason and stay off.
 - If the administrator requires location for a course, the professor cannot turn it off.
 - The rules are **copied onto the session when it opens**. A change applies from the next session.
 
@@ -404,6 +406,31 @@ A small always-on-top window with the QR, so late students can scan while the sl
 - It works only while the session is open, never changes attendance, and every count is in the audit log. A closed session shows the last count.
 - On for Strict; a professor can switch it on for the other levels.
 - Classes: `HeadcountService`, `HeadcountRepository`, `HeadcountController`, `HeadcountPanel`.
+
+### Name check ("Kontroll me emra")
+- **"Zgjidh emra"** picks three students who scanned, and the professor calls them. The headcount says that somebody is missing; this helps to find **who**, also when a friend holds your unlocked phone.
+- The choice is random, but risk points raise the chance (10 points double it, 40 make it five times as likely). The panel does not show the points, because students may see the screen.
+- **"Këtu"** notes the answer, and that name is not picked again. **"Nuk u përgjigj"** marks the student absent with a note, exactly like a change by hand: it can be corrected in the list and is in the audit log.
+- Students marked by hand, or who already scanned out, are not picked. Only while the session is open. On for Strict.
+- Classes: `SpotCheckService`, `SpotCheckPicker`, `SpotCheckController`, `SpotCheckRoutes`, `SpotCheckPanel`.
+
+### Exit scan ("Skanim në dalje")
+- A marked student scans the same QR code again when leaving. Attendly keeps the time and shows the professor **how many minutes** each one stayed, counted from the start of the lesson, and after the class who did not scan out.
+- The student scans the usual way, and all the scan checks run again. The last scan counts. A repeated scan within a minute is refused as before, so scanning twice by mistake is not an exit.
+- It also works after scanning has closed for new students. During the second check a scan only confirms presence.
+- It never changes attendance by itself. Off on every level: the professor switches it on under "Të avancuara".
+- Classes: `AttendanceService.scan`, `DuplicateScanRule`, `CheckOutPanel`; `useMarkedStudents.js`, `minutesAttended` in `packages/shared`.
+
+### Load test (24 December)
+300 made-up students and the professor's open page, through nginx, all in Docker on one laptop. Made with a script, not real phones, so the camera, the GPS and the Wi-Fi are not in it.
+
+| Rush | Accepted | Server's answer (median / slowest) | Whole class |
+|---|---|---|---|
+| Arriving over 15 s | 300 of 300 | 0.4 s / 0.9 s | 16.5 s |
+| All at the same instant | 300 of 300 | 1.6 s / 1.9 s | 7.4 s |
+| Exit scan over 15 s | 300 of 300 | 0.3 s / 0.5 s | 16.4 s |
+
+**Logging in is the bottleneck, not scanning** (see "Known limitations").
 
 ### Main classes
 - Sessions: `SecurityPolicyFactory`, `SessionsService` (`startSecondCheck`, `getSecondCheck`, `confirmSecondCheck`, `getCourseSecurities`, `saveCourseSecurity`), `QrToken`, `QrTokenFactory`; frontend `SecuritySettingsPage`, `SecondCheckPanel`, `ScanCodeCollector`, `floating-window.js`, `second-check.js`.
@@ -460,6 +487,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | `20261223120000_attendance_risk_review` | `AttendanceRecord` gets `reviewStatus` (PENDING / CONFIRMED / REJECTED, empty when no review is needed), `riskScore` and `riskReasons` |
 | `20261223200000_attendance_passkeys` | `Passkey` (one per student: credential id, public key, counter) |
 | `20261224180000_reports_headcount` | `Headcount` (the professor's last count of a session, with the number of marked students at that moment) |
+| `20261224210000_attendance_check_out_spot_check` | `AttendanceRecord` gets `leftAt` (the exit scan) and `calledAt` (answered in a name check), both optional |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -494,6 +522,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Phase 8: new endpoints `GET /api/sessions/security`, `PUT /api/sessions/security/:courseId`, `GET` and `POST /api/sessions/:id/second-check`; the current QR answer now includes `seconds`; a scan may send two codes joined with `~`.
    - Passkeys: run `npm install`, `npm run db:migrate` and `npm run db:generate`. New packages: `@simplewebauthn/server` and `@simplewebauthn/browser`. New endpoints `POST /api/attendance/passkey/start`, `/register` and `/confirm`; a scan may send `verification`. `PUBLIC_URL` must be the address students open.
    - Headcount and pairs: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `GET` and `PUT /api/reports/sessions/:id/headcount`, and `GET /api/reports/courses/:id/scan-pairs`.
+   - Name check and exit scan: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `POST /api/attendance/sessions/:id/spot-check` and `POST /api/attendance/records/:id/spot-check`; an exit scan answers with `checkOut: true` and `leftAt`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 
 ## Known limitations
@@ -505,6 +534,10 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - The second check is announced only on the professor's screen and the floating window; phones get no notification. If only slides are shown without the floating window, students will not see it.
 - A scan made for the second check is never sent to review: one that would normally need it (for example a borderline location) still counts as confirmed.
 - The "unusual scans" setting does not control the review queue: a risky scan goes to "Për shqyrtim" at every level, also on Relaxed.
+- **Login limits count per IP address**, and a class on the university Wi-Fi may share one: 100 logins and 120 page loads per 15 minutes. In the load test, 200 of 300 students who logged in at once were refused. Students who are already logged in with the page open can scan.
+- An exit scan is never sent to review either, and a student who leaves early without scanning out only shows as "did not scan out".
+- The name check picks only a few names; a friend who answers for somebody else is not noticed.
+- Bluetooth between students has not been tried in the app with three phones (the team has two Android phones); the rules are covered by tests.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for rooms whose GPS position is set. Indoors, phone GPS is often off by 20–50 m, so rooms need a realistic radius.

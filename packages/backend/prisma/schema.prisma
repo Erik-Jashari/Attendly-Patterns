@@ -356,6 +356,8 @@ model AttendanceRecord {
   method     AttendanceMethod @default(QR)
   markedById String? // the professor who set the status by hand
   note       String? // required for a manual mark or change: why
+  leftAt     DateTime? // the student's last scan on the way out ("Skanim në dalje")
+  calledAt   DateTime? // the professor called this name and the student answered ("Kontroll me emra")
 
   // Risk score of the scan. The status stays PRESENT or LATE while the review is pending.
   reviewStatus ReviewStatus?

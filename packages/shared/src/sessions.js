@@ -92,7 +92,7 @@ export const SECURITY_LEVELS = Object.freeze([
     value: SecurityLevel.STRICT,
     label: 'Strikt',
     description:
-      'Për lëndët ku prezenca ka peshë. Shton konfirmimin me fytyrë, gjurmë ose PIN, një kontroll të dytë befasues dhe numërimin e të pranishmëve; skanimi mbyllet pas 20 minutash.',
+      'Për lëndët ku prezenca ka peshë. Shton konfirmimin me fytyrë, gjurmë ose PIN, një kontroll të dytë befasues, numërimin e të pranishmëve dhe kontrollin me emra; skanimi mbyllet pas 20 minutash.',
   },
 ]);
 
@@ -192,16 +192,14 @@ export const SECURITY_SETTINGS = Object.freeze([
   {
     key: 'spotCheck',
     label: 'Kontroll me emra',
-    help: 'Attendly zgjedh disa emra që t’i thërrisni.',
+    help: 'Attendly zgjedh disa emra që t’i thërrisni. Kush nuk përgjigjet, shënohet mungues me një klikim.',
     presets: levels(false, false, true),
-    unavailable: NOT_BUILT,
   },
   {
     key: 'checkOut',
     label: 'Skanim në dalje',
-    help: 'Studentët skanojnë edhe kur largohen, që të shihet sa qëndruan.',
+    help: 'Studentët skanojnë edhe kur largohen, që të shihet sa qëndruan. Prezenca nuk ndryshon vetë.',
     presets: levels(false, false, false),
-    unavailable: NOT_BUILT,
   },
   {
     key: 'unusualScans',

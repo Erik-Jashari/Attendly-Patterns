@@ -1278,6 +1278,18 @@ test('second check: a level without it cannot start one', async () => {
   await assert.rejects(service.startSecondCheck('s1', 'p1'), { name: 'InvalidStateError' });
 });
 
+test('exit scan: the code stays valid after the entry window, so attendance can note who leaves', async () => {
+  for (const [checkOut, accepted] of [[true, true], [false, false]]) {
+    const { service, repository, clock } = setupService({ level: 'STRICT', overrides: { secondCheck: false, twoCodes: false, checkOut } });
+    repository.addSession();
+    await service.openSession('s1', 'p1');
+    clock.now = secondsAfter(START, 60 * 60);
+    const { value } = await service.getCurrentToken('s1');
+    const result = await service.validateToken(value).then(() => true, (err) => err.reason);
+    assert.equal(result, accepted || 'SCAN_CLOSED');
+  }
+});
+
 test('second check: the code stays valid after the scan window while it runs', async () => {
   // The random moment is picked late, so the professor can start the check first.
   const { service, repository, clock } = setupService({ level: 'STRICT', random: (_min, max) => max });

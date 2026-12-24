@@ -3,8 +3,10 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
+import CheckOutPanel from '../attendance/CheckOutPanel.jsx';
 import LaptopHelperPanel from '../attendance/LaptopHelperPanel.jsx';
 import LiveAttendanceList from '../attendance/LiveAttendanceList.jsx';
+import SpotCheckPanel from '../attendance/SpotCheckPanel.jsx';
 import HeadcountPanel from '../reports/HeadcountPanel.jsx';
 import { canFloat, openFloatingWindow } from './floating-window.js';
 import './ProfessorSessionPage.css';
@@ -183,7 +185,7 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
             )}
             {closesAt !== null && (
               <span className="muted">
-                {now <= closesAt ? `Skanimi mbyllet në ${formatTime(closesAt)}` : 'Skanimi u mbyll: shënoni vetë vonesat.'}
+                {now <= closesAt ? `Skanimi mbyllet në ${formatTime(closesAt)}` : session.security.checkOut ? 'Skanimi i hyrjes u mbyll. Dalja skanohet ende.' : 'Skanimi u mbyll: shënoni vetë vonesat.'}
               </span>
             )}
           </div>
@@ -299,6 +301,8 @@ function SessionCard({ session, busy, reviewing, onOpen, onClose, onExtend, onCa
         <div className={`ps-review ${flaggedClass(session)}`}>
           {checkRan(session) && <SecondCheckPanel session={session} />}
           {session.security?.headcount && <HeadcountPanel session={session} />}
+          {session.security?.spotCheck && <SpotCheckPanel session={session} />}
+          {session.security?.checkOut && <CheckOutPanel session={session} />}
           <LiveAttendanceList key={`review-${session.id}`} sessionId={session.id} />
         </div>
       )}
@@ -404,6 +408,8 @@ export default function ProfessorSessionPage() {
               <SecondCheckPanel key={`check-${openOne.id}`} session={openOne} onStarted={reload} />
             )}
             {openOne.security?.headcount && <HeadcountPanel key={`count-${openOne.id}`} session={openOne} />}
+            {openOne.security?.spotCheck && <SpotCheckPanel key={`names-${openOne.id}`} session={openOne} />}
+            {openOne.security?.checkOut && <CheckOutPanel key={`out-${openOne.id}`} session={openOne} />}
             {openOne.security?.bluetoothLaptop && (
               <LaptopHelperPanel key={`helper-${openOne.id}`} sessionId={openOne.id} />
             )}

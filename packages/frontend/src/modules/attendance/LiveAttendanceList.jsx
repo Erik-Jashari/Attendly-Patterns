@@ -28,11 +28,12 @@ function formatTime(value) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** How the record was made, e.g. "09:04" for a scan or "me dorë: Telefoni pa bateri". */
+/** How the record was made, e.g. "09:04" for a scan ("09:04 – 10:28" with an exit scan) or "me dorë: Telefoni pa bateri". */
 function origin(record) {
   if (record.method === AttendanceMethod.MANUAL) return `me dorë${record.note ? `: ${record.note}` : ''}`;
   if (record.method === AttendanceMethod.SYSTEM) return 'pa skanim';
-  return record.scannedAt ? formatTime(record.scannedAt) : '';
+  if (!record.scannedAt) return '';
+  return formatTime(record.scannedAt) + (record.leftAt ? ` – ${formatTime(record.leftAt)}` : '');
 }
 
 /**

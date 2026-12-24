@@ -111,6 +111,24 @@ export function passkeyPayload({ id, response }) {
   return JSON.stringify(['attendly-passkey-v1', id, response.clientDataJSON]);
 }
 
+/** An exit scan counts this long after the student's last scan; an earlier one is only a repeated scan. */
+export const CHECK_OUT_AFTER_MS = 60_000;
+
+/**
+ * How long the student stayed, counted from the start of the lesson at the earliest.
+ * @param {{scannedAt?: string | Date | null, leftAt?: string | Date | null}} record
+ * @param {string | Date} startTime of the session
+ * @returns {number | null} whole minutes, or null without an exit scan (or for a record made by hand)
+ */
+export function minutesAttended({ scannedAt, leftAt }, startTime) {
+  if (!scannedAt || !leftAt) return null;
+  const from = Math.max(new Date(scannedAt).getTime(), new Date(startTime).getTime());
+  return Math.max(0, Math.floor((new Date(leftAt).getTime() - from) / 60_000));
+}
+
+/** How many names Attendly picks for the professor to call at a time. */
+export const SPOT_CHECK_SIZE = 3;
+
 /** Days a student has to register a phone (from the semester start or their enrollment); later ones go to review. */
 export const DEVICE_REGISTRATION_DAYS = 14;
 

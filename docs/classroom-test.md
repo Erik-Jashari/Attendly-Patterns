@@ -1,6 +1,6 @@
 # Classroom test: Bluetooth range
 
-Quick reference for 24 December. About 20 minutes. Goal: do the limits **-75** (strong) and **-85** (some) fit a real room?
+Quick reference for Saturday 26 December. About 20 minutes. Goal: do the limits **-75** (strong) and **-85** (some) fit a real room?
 
 ## Take with you
 

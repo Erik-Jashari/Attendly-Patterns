@@ -1,6 +1,7 @@
 import {
   AttendanceMethod,
   AttendanceStatus,
+  CHECK_OUT_AFTER_MS,
   MANUAL_STATUSES,
   ReviewStatus,
   RiskReason,
@@ -75,9 +76,10 @@ export class AttendanceService extends IAttendanceService {
 
   /**
    * Pre: the QR token is valid and its session open; every ScanRule passes; scanning time is not
-   * over (during the second check, students who are already marked may still scan).
+   * over (during the second check, and on the way out, students who are already marked may still scan).
    * Post: one PRESENT/LATE record for (session, student), waiting for the professor's review when the
    * rules' risk points reach the threshold; during the second check the student is also confirmed.
+   * In a session with "Skanim në dalje", a marked student's later scan stores when they left; the last one counts.
    * Whatever the outcome, the attempt is written to the scan log (with location, device and IP), so
    * the professor can see cheating.
    */
@@ -94,9 +96,14 @@ export class AttendanceService extends IAttendanceService {
       const scannedAt = this.#now();
       const secondCheck = session.isSecondCheckRunning(scannedAt);
       // A scan that cannot count is refused before the rules run, because the last rule registers a phone.
-      const marked = secondCheck ? await this.#repository.findBySessionAndStudent(session.id, studentId) : null;
+      const repeatScans = secondCheck || session.security?.checkOut;
+      const marked = repeatScans ? await this.#repository.findBySessionAndStudent(session.id, studentId) : null;
       if (marked && marked.status !== AttendanceStatus.PRESENT && marked.status !== AttendanceStatus.LATE) {
         throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
+      }
+      const checkOut = Boolean(marked) && !secondCheck;
+      if (checkOut && scannedAt - (marked.leftAt ?? marked.scannedAt) < CHECK_OUT_AFTER_MS) {
+        throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED); // the same scan twice, not an exit
       }
       if (!marked && !session.isScanWindowOpen(scannedAt)) throw new ScanRejectedError(ScanRejectReason.SCAN_CLOSED);
 
@@ -115,10 +122,11 @@ export class AttendanceService extends IAttendanceService {
           payload,
           ip,
           secondCheck,
+          checkOut,
         }),
       );
       attempt.distanceMeters = risk.details.distanceMeters;
-      if (marked) return await this.#confirmPresence(marked);
+      if (marked) return checkOut ? await this.#leave(marked, scannedAt) : await this.#confirmPresence(marked);
 
       const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
       const record = await this.#repository.create({
@@ -338,6 +346,14 @@ export class AttendanceService extends IAttendanceService {
   async #confirmPresence(record) {
     await this.#sessions.confirmSecondCheck(record.sessionId, record.studentId);
     return { ...record, secondCheck: true };
+  }
+
+  /** A scan on the way out: only the time is noted, the status stays as it is. */
+  async #leave(record, leftAt) {
+    // Rejected by the professor in the meantime: the student is absent and has nothing to leave.
+    if (!(await this.#repository.saveLeft(record.id, leftAt))) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
+    this.#publish(record.sessionId, SessionEventType.ATTENDANCE, { studentId: record.studentId, status: record.status });
+    return { ...record, leftAt, checkOut: true };
   }
 
   /** Live event for the session's open pages; a publisher failure never breaks the operation. */

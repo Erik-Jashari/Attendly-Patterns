@@ -27,6 +27,7 @@ import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js'
 import { ScanLocationCleaner } from './business/attendance/ScanLocationCleaner.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
 import { SignatureRule } from './business/attendance/SignatureRule.js';
+import { SpotCheckService } from './business/attendance/SpotCheckService.js';
 import { UserVerificationRule } from './business/attendance/UserVerificationRule.js';
 import { AbsenceLimitWarner } from './business/reports/AbsenceLimitWarner.js';
 import { CsvReportExporter } from './business/reports/CsvReportExporter.js';
@@ -77,6 +78,8 @@ import { LaptopHelperRoutes } from './presentation/attendance/LaptopHelperRoutes
 import { PasskeyController } from './presentation/attendance/PasskeyController.js';
 import { ProximityController } from './presentation/attendance/ProximityController.js';
 import { ProximityRoutes } from './presentation/attendance/ProximityRoutes.js';
+import { SpotCheckController } from './presentation/attendance/SpotCheckController.js';
+import { SpotCheckRoutes } from './presentation/attendance/SpotCheckRoutes.js';
 import { AuthController } from './presentation/auth/AuthController.js';
 import { AuthRoutes } from './presentation/auth/AuthRoutes.js';
 import { HeadcountController } from './presentation/reports/HeadcountController.js';
@@ -180,6 +183,8 @@ export function createApp() {
     events,
   });
   const laptopHelper = new LaptopHelperService({ sessions: sessionsService, pairings: new HelperPairingStore(), roomCodes });
+  // Picks a few marked students for the professor to call by name.
+  const spotCheck = new SpotCheckService({ repository: attendanceRepository, attendance: attendanceService, sessions: sessionsService, audit });
   // Observer: the enrolled students are told when a session is cancelled.
   sessionsService.addSessionCancelledListener(notificationService);
 
@@ -258,6 +263,7 @@ export function createApp() {
   );
   app.use('/api/attendance', ProximityRoutes.create(new ProximityController(proximityService, AuthGuard), AuthGuard));
   app.use('/api/attendance', LaptopHelperRoutes.create(new LaptopHelperController(laptopHelper, AuthGuard), AuthGuard));
+  app.use('/api/attendance', SpotCheckRoutes.create(new SpotCheckController(spotCheck, AuthGuard), AuthGuard));
   app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService), new HeadcountController(headcountService)));
   app.use('/api/justifications', JustificationsRoutes.create(new JustificationsController(justificationsService)));
   app.use('/api/notifications', NotificationsRoutes.create(new NotificationsController(notificationService)));

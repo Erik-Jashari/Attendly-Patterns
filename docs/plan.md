@@ -490,7 +490,7 @@ Keep PostgreSQL, Express, React and Prisma, and the layered structure. Add a too
 | Web Push | Phone notifications without a native app | Second |
 | Caddy or nginx with Let’s Encrypt | HTTPS on the public server | First |
 | Prometheus, Grafana, Sentry | Speed, errors and scan volumes | Second |
-| k6 | Load test: 300 students scanning in 15 seconds | Second |
+| k6 | Load test: 300 students scanning in 15 seconds (done on 24 December with a Node script, results in `CHANGES.md`) | Second |
 | MinIO or S3 | Medical documents, encrypted, outside the database | Second |
 | NTAG 424 DNA tags | Not planned; a later option for proof at the room | Second |
 | Capacitor | Puts the existing React app in a native shell, for Bluetooth and app integrity | Third |
@@ -532,6 +532,8 @@ The web app carries the grade; the Android app is a bonus that can be dropped wi
 
 **Ermir’s column is done (24 December).** Location and IP address of scans are erased after 30 days (`ScanLocationCleaner`). `packages/backend/tests/attacks.test.js` has a test for each of the 14 rows of the cheating table and runs in CI. Four of its tests are marked “KNOWN LIMIT”: they show attacks that still get through (live video call without location, fake GPS, a private tab in the first two weeks, the corridor).
 
+**Also done on 24 December:** the check-out scan, the name spot check and the load test. The two checks are in the attendance module, not in sessions and reports as planned, because both work on the attendance record.
+
 **The shared nginx fixes are done (24 December).** They close gaps 8 and 11 of the table at the top. nginx passes on only the address that Tailscale reports: overwriting it with the address nginx itself sees would give every visitor the same one, because of Docker. The pages now have CSP, HSTS and Permissions-Policy.
 
 **Amir’s column is done (24 December).** The professor types how many people are in the room and sees whether more students are marked (`HeadcountService`, on for Strict). Every scan in the live list shows its risk points and reasons. The course report lists students who scan together in nearly every class (`PairDetector`). A handed-over phone still scans, but the headcount shows one student too many.
@@ -543,7 +545,7 @@ Swap names if someone else has an Android phone and Android Studio ready; that p
 3. **Fri 25, evening:** decide on the Android app. Keep it only if it can already log in and complete one real scan.
 4. **Sat 26:** join everything together, then stop adding features.
 5. **Sun 27:** cheat day. Try every attack and write down the results.
-6. **Mon 28:** fix only what broke, make the slides, rehearse twice, record a backup video.
+6. **Mon 28:** fix only what broke, prepare the live demo (no slides), rehearse twice, record a backup video.
 7. **Tue 29:** present.
 
 **Fix the web address on day one.** Passkeys are tied to the site’s domain, so changing it later makes every registered passkey useless.
@@ -599,11 +601,11 @@ The split follows the modules each person already owns, so nobody has to rewrite
 
 | Person | Stage 1: close the holes | Stage 2: strong identity | Stage 3: proof of room and extras |
 | --- | --- | --- | --- |
-| Erik (sessions) | 5 s codes, two in a row, scan window, Docker secrets | Random second check, check-out, projector remote | Department minimum levels, room beacon |
+| Erik (sessions) | 5 s codes, two in a row, scan window, Docker secrets | ✅ Random second check, check-out; projector remote | Department minimum levels, room beacon |
 | Albion (attendance) | Remove text box, location first, GPS cap, campus IP rule | Passkey scans, one-time challenge, Redis phone lock, risk score | Native shell with integrity checks |
-| Amir (reports) | ✅ Headcount comparison; manual-mark report | ✅ Pair detection; fraud dashboard, spot-check picker | Early-warning model, plain-language questions |
+| Amir (reports) | ✅ Headcount comparison; manual-mark report | ✅ Pair detection; ✅ spot-check picker; fraud dashboard | Early-warning model, plain-language questions |
 | Ermir (justifications) | ✅ Automatic deletion of location data; privacy notice | Appeals, device-reset queue, encrypted documents | Push notifications, calendar feed, offline scan |
-| Everyone | ✅ Fix the nginx IP header, add security headers | ✅ Attack tests in CI; load test | Pilot in one real class |
+| Everyone | ✅ Fix the nginx IP header, add security headers | ✅ Attack tests in CI, load test | Pilot in one real class |
 
 **How to know it works.** Run a “cheat day” with ten volunteers. Give each one attack from the cheating table and record how many get through, how many honest students are refused, and how long a full class takes to scan. Targets to aim for: no remote scan accepted without a flag, under 2% honest refusals, and 50 students scanned in under two minutes.
 

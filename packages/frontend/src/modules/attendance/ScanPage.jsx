@@ -101,10 +101,12 @@ export default function ScanPage() {
       const signed = await signScan({ challenge, token, location });
       const record = await sendScan(token, { ...signed, challenge, verification, location });
       const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
-      const text = record.secondCheck ? 'U konfirmua: jeni ende në sallë.' : STATUS_TEXT[record.status] + review;
+      let text = STATUS_TEXT[record.status] + review;
+      if (record.secondCheck) text = 'U konfirmua: jeni ende në sallë.';
+      if (record.checkOut) text = 'Dalja u shënua.';
       setLocationBlocked(false); // this class did not need it
       setMessage({ ok: true, text });
-      if (!canHearRoom()) return;
+      if (record.checkOut || !canHearRoom()) return; // leaving: the Bluetooth proof was for the first scan
       setListening(true);
       await reportRoomSignal(record.sessionId);
       setListening(false);

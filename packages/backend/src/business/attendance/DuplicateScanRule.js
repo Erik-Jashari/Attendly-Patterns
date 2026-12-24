@@ -9,9 +9,9 @@ export class DuplicateScanRule extends ScanRule {
     this.repository = repository;
   }
 
-  async check({ studentId, session, secondCheck }) {
-    // During the second check a second scan is exactly what is asked for.
-    if (secondCheck) return RiskSignal.NONE;
+  async check({ studentId, session, secondCheck, checkOut }) {
+    // During the second check, and on the way out, another scan is exactly what is asked for.
+    if (secondCheck || checkOut) return RiskSignal.NONE;
     if (await this.repository.findBySessionAndStudent(session.id, studentId)) {
       throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
     }

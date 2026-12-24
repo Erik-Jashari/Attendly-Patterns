@@ -15,6 +15,9 @@ import { InvalidInputError } from '../../common/errors/domain-errors.js';
  * @property {boolean} bluetoothLaptop the professor's laptop broadcasts a room code
  * @property {boolean} bluetoothPeers classmates' phones confirm each other; needs bluetoothLaptop
  * @property {boolean} secondCheck
+ * @property {boolean} headcount
+ * @property {boolean} spotCheck the professor calls a few names picked by Attendly
+ * @property {boolean} checkOut a marked student's later scan is their exit
  * @property {'SAVE' | 'LIST'} unusualScans
  */
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { test } from 'node:test';
-import { scanPayload } from '@attendly/shared';
+import { minutesAttended, scanPayload } from '@attendly/shared';
 import express from 'express';
 import { errorHandler } from '../src/common/http/error-handler.js';
 import { ActiveStudentRule } from '../src/business/attendance/ActiveStudentRule.js';
@@ -83,6 +83,11 @@ class FakeRepository {
     const record = this.records.find((r) => r.id === id && r.reviewStatus === 'PENDING');
     if (!record) return null;
     return Object.assign(record, data);
+  }
+  async saveLeft(id, leftAt) {
+    const record = this.records.find((r) => r.id === id && ['PRESENT', 'LATE'].includes(r.status));
+    if (record) record.leftAt = leftAt;
+    return Boolean(record);
   }
   async findFlaggedReasons(sessionId, studentId) {
     return this.attempts.filter((a) => a.sessionId === sessionId && a.studentId === studentId && a.flagged).map((a) => a.reason);
@@ -930,6 +935,60 @@ test('second check: a first scan during the check also confirms; an ABSENT recor
   assert.deepEqual(confirmed, ['s1']);
   // A rejected scan's phone is forgotten; the second check must not register it again.
   assert.deepEqual(repository.devices.map((d) => d.studentId), ['s1']);
+});
+
+// ---------- exit scan ----------
+
+const CHECK_OUT = { checkOut: true };
+
+test('exit scan: a later scan stores when the student left; the last one counts and the status stays', async () => {
+  const { service, repository, clock } = setup({ security: CHECK_OUT, at: minutesAfterStart(20) });
+  await scanFrom(service, 's1');
+  clock.now = minutesAfterStart(50);
+  const result = await scanFrom(service, 's1');
+  assert.deepEqual([result.checkOut, result.status, result.leftAt], [true, 'LATE', minutesAfterStart(50)]);
+  clock.now = minutesAfterStart(88);
+  await scanFrom(service, 's1');
+  assert.equal(repository.records.length, 1);
+  assert.deepEqual(repository.records[0].leftAt, minutesAfterStart(88));
+  assert.equal(minutesAttended(repository.records[0], START), 68);
+});
+
+test('exit scan: the same scan twice within a minute is not an exit', async () => {
+  const { service, repository, clock } = setup({ security: CHECK_OUT });
+  await scanFrom(service, 's1');
+  clock.now = new Date(clock.now.getTime() + 59_999);
+  await rejects(scanFrom(service, 's1'), 'ALREADY_SCANNED');
+  assert.equal(repository.records[0].leftAt, undefined);
+  clock.now = new Date(clock.now.getTime() + 1);
+  assert.equal((await scanFrom(service, 's1')).checkOut, true);
+});
+
+test('exit scan: works after the entry window, but nobody new gets in and the other rules still apply', async () => {
+  const { service, repository } = setup({ security: CHECK_OUT, windowOpen: false });
+  await rejects(scanFrom(service, 's2'), 'SCAN_CLOSED');
+  repository.records.push({ id: 'r1', sessionId: 'c1', studentId: 's1', status: 'PRESENT', scannedAt: START });
+  await rejects(scanFrom(service, 's1', { location: metersNorth(500) }), 'OUT_OF_RANGE');
+  assert.equal(repository.records[0].leftAt, undefined);
+  assert.equal((await scanFrom(service, 's1')).checkOut, true);
+});
+
+test('exit scan: an absent student cannot leave, and during the second check a scan only confirms', async () => {
+  const absent = setup({ security: CHECK_OUT });
+  absent.repository.records.push({ id: 'r1', sessionId: 'c1', studentId: 's1', status: 'ABSENT' });
+  await rejects(scanFrom(absent.service, 's1'), 'ALREADY_SCANNED');
+
+  const check = setup({ security: CHECK_OUT, secondCheck: true });
+  check.repository.records.push({ id: 'r1', sessionId: 'c1', studentId: 's1', status: 'PRESENT', scannedAt: START });
+  const result = await scanFrom(check.service, 's1');
+  assert.deepEqual([result.secondCheck, result.checkOut, check.confirmed], [true, undefined, ['s1']]);
+});
+
+test('minutesAttended: counted from the start of the lesson; null without both scans', () => {
+  const early = { scannedAt: minutesAfterStart(-10), leftAt: minutesAfterStart(45, 59_000) };
+  assert.equal(minutesAttended(early, START), 45);
+  assert.equal(minutesAttended({ scannedAt: START.toISOString(), leftAt: null }, START.toISOString()), null);
+  assert.equal(minutesAttended({ scannedAt: null, leftAt: START }, START), null);
 });
 
 test('geofence: a security level with location checks it even if the course does not require it', async () => {

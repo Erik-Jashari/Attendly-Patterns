@@ -46,6 +46,7 @@ const ACTION_TEXT = {
   'attendance.mark': 'Shënoi prezencën me dorë',
   'attendance.change': 'Ndryshoi një prezencë',
   'attendance.review': 'Shqyrtoi një skanim',
+  'attendance.spot_check': 'Thirri studentë me emër',
 
   'justification.submit': 'Dërgoi një arsyetim',
   'justification.approve': 'Miratoi një arsyetim',
