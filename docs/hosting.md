@@ -9,6 +9,7 @@ Commands are for Git Bash, from the root of the repository. If `tailscale` is no
 - **Never run the seed while the site is public.** It brings back the password from the README and turns off the admin's 2FA. Follow "Reset the demo data".
 - **Do not rename the laptop in Tailscale.** The phones' keys and passkeys belong to the address, so every phone would need "Rivendos pajisjen".
 - **Do not change `JWT_SECRET`** without `MFA_ENCRYPTION_KEY` set: the admin's 2FA would stop working.
+- **Keep `127.0.0.1:` in front of the port in `docker-compose.yml`.** nginx believes the visitor's address that Tailscale sends. If the port were open to the network, anyone on it could invent an address.
 - The laptop must stay awake, online and logged in, with Docker Desktop running.
 
 ## Turn it on and off
@@ -91,6 +92,10 @@ JS
 
 4. Log in as the admin on `http://localhost:8080` and set up 2FA.
 5. Public again: `tailscale funnel --bg 8080`
+
+## Security headers
+
+`docker/nginx.conf` tells the browser to load only the app's own files. If a new feature loads something from another site (a font, a map, a script) and it stays empty, look for "Content Security Policy" in the browser console and add that address to the policy. `npm run dev:frontend` does not use nginx, so test such a change with Docker.
 
 ## Limits
 

@@ -332,6 +332,8 @@ The last phase makes the professor's screen **live** without polling, protects s
 - `docker compose up --build` starts PostgreSQL, the backend (it applies the migrations at start) and the frontend served by nginx, on **http://localhost:8080**. Test data: `docker compose exec backend npm run db:seed`.
 - nginx forwards `/api` to the backend with buffering off, so the live stream works through it.
 - New setting `TRUST_PROXY` (default `loopback`; `uniquelocal` in Docker), so rate limits and the audit log see the real client IP behind nginx.
+- **A visitor can no longer invent an IP address.** nginx uses only the last address in `X-Forwarded-For`, the one Tailscale adds, and replaces the header before the backend sees it.
+- **Security headers on the pages** (the API already had them): a Content Security Policy that runs only the app's own scripts, HSTS, a Permissions-Policy (camera and location only for Attendly itself), and protection against being shown inside another site. A missing file under `/assets/` still answers 404.
 - Files: `docker-compose.yml`, `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/nginx.conf`, `.dockerignore`.
 
 ### Continuous integration
@@ -412,7 +414,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 ### Docker secrets
 - `docker compose up` used to fail without a `.env`: the default QR secret was shorter than the code requires. The default login secret was also written in the repository.
 - Now neither has a default. Missing secrets are made at the first start and kept in the `secrets` volume (`SECRETS_DIR`, `common/config/secrets.js`), and in Docker or production the repository's example values are refused.
-- The server start was checked this way outside Docker; the containers themselves have still not been run.
+- Checked with the real containers, without a `.env`, on 24 December.
 
 ---
 
@@ -530,4 +532,5 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - An open event stream stays open after the 15-minute login token expires; it is checked when it opens and when it reconnects.
 - The first 2FA setup of an admin happens right after the password step, so whoever knows the admin's password **before** that first login could set it up. Admins should log in and set up 2FA as soon as their account is created.
 - Without `MFA_ENCRYPTION_KEY` the 2FA secrets are encrypted with a key derived from `JWT_SECRET`; changing `JWT_SECRET` then requires resetting everyone's 2FA.
-- The Docker files and the CI workflow were written and checked by reading, but not run on this machine (Docker was not running).
+- The visitor's address is only as reliable as the proxy in front of nginx: port 8080 must stay open for the machine itself only (`127.0.0.1` in `docker-compose.yml`).
+- The Content Security Policy allows inline styles, which the floating QR window needs. Inline scripts are not allowed.
