@@ -18,8 +18,10 @@ import {
 } from '../../common/errors/domain-errors.js';
 import { AuditAction } from '../audit/AuditAction.js';
 import { ClassSession } from './ClassSession.js';
+import { CourseTeaching } from './CourseTeaching.js';
 import { InvalidTokenError } from './InvalidTokenError.js';
 import { ISessionsService } from './ISessionsService.js';
+import { LessonClashRules } from './LessonClashRules.js';
 import { QrToken } from './QrToken.js';
 import { SecurityPolicyFactory } from './SecurityPolicyFactory.js';
 import { TimetableSessionFactory } from './TimetableSessionFactory.js';
@@ -44,6 +46,7 @@ export class SessionsService extends ISessionsService {
   #tokenFactory;
   #sessionFactory;
   #policyFactory;
+  #clashRules = new LessonClashRules();
   #audit;
   #now;
   #random;
@@ -278,8 +281,13 @@ export class SessionsService extends ISessionsService {
   async getSessionsForProfessor(professorId, date) {
     if (!professorId) throw new InvalidInputError('Mungon profesori.');
     if (!isValidDate(date)) throw new InvalidInputError('Data nuk është e vlefshme.');
-    const rows = await this.#repository.findByProfessorAndDate(professorId, date);
-    return rows.map((row) => ClassSession.fromRecord(row));
+    const sessions = (await this.#repository.findByProfessorAndDate(professorId, date)).map((row) => ClassSession.fromRecord(row));
+    return Promise.all(
+      sessions.map(async (session) => {
+        const groupIds = session.groups.map((group) => group.id);
+        return session.with({ enrolledCount: await this.#repository.countStudents(session.courseId, groupIds) });
+      }),
+    );
   }
 
   async listSessions({ courseId, from, to }) {
@@ -290,24 +298,36 @@ export class SessionsService extends ISessionsService {
     return rows.map((row) => ClassSession.fromRecord(row));
   }
 
-  async createSession(actor, { courseId, professorId, roomId, date, startTime, endTime }) {
+  async createSession(actor, { courseId, professorId, roomId, date, startTime, endTime, groupIds }) {
     const day = parseDay(date);
     checkTimes(startTime, endTime);
     const course = await this.#loadCourseFor(courseId, professorId);
     await this.#loadRoom(roomId);
+    const groups = chosenGroups(course, groupIds);
+    const start = TimetableSessionFactory.at(day, startTime);
     const end = TimetableSessionFactory.at(day, endTime);
     if (end <= this.#now()) throw new InvalidInputError('Seanca duhet të mbarojë në të ardhmen.');
 
+    const others = (await this.#repository.findActiveOnDate(day)).map(sessionLesson);
+    const lesson = { courseId, professorId, roomId, start: start.getTime(), end: end.getTime(), groups };
+    const { same, added } = this.#fitIn(lesson, others);
+    const details = { course: course.code, date, startTime, endTime, groups: added.map((g) => g.name) };
+    if (same) {
+      await this.#repository.addSessionGroups(same.id, added.map((g) => g.id));
+      await this.#record(actor, AuditAction.SESSION_GROUPS_ADDED, same.id, details);
+      return this.#loadSession(same.id);
+    }
     const row = await this.#repository.createSession({
       courseId,
       professorId,
       roomId,
       date: day,
-      startTime: TimetableSessionFactory.at(day, startTime),
+      startTime: start,
       endTime: end,
       lateAfterMinutes: course.lateAfterMinutes,
+      groupIds: added.map((g) => g.id),
     });
-    await this.#record(actor, AuditAction.SESSION_CREATED, row.id, { course: course.code, date, startTime, endTime });
+    await this.#record(actor, AuditAction.SESSION_CREATED, row.id, details);
     return ClassSession.fromRecord(row);
   }
 
@@ -334,15 +354,24 @@ export class SessionsService extends ISessionsService {
       throw new InvalidInputError(`Lënda ${course.code} nuk është në këtë semestër.`);
     }
     await this.#loadRoom(roomId);
-    await this.#checkOverlap(semester.id, slotId, { professorId, roomId, weekday, startTime, endTime });
+    const groups = chosenGroups(course, data.groupIds);
+    const others = (await this.#repository.findSlotsOnWeekday(semester.id, weekday))
+      .filter((other) => other.id !== slotId)
+      .map(slotLesson);
+    const [start, end] = [startTime, endTime].map((time) => TimetableSessionFactory.minutes(time));
+    // Only a new lesson joins an existing one; changing a lesson into another one is a clash.
+    const { same, added } = this.#fitIn({ courseId, professorId, roomId, start, end, groups }, others, { join: !slotId });
 
     const fields = { courseId, professorId, roomId, weekday, startTime, endTime };
-    const slot = slotId
-      ? await this.#repository.updateSlot(slotId, fields)
-      : await this.#repository.createSlot({ ...fields, semesterId: semester.id });
-    // A changed slot: its future sessions that were already generated move with it.
-    if (slotId) await this.#regenerateSlot(slot);
-    await this.#record(actor, AuditAction.TIMETABLE_SLOT_SAVED, slot.id, { course: course.code, ...fields });
+    const groupIds = [...(same?.groups ?? []), ...added].map((g) => g.id);
+    const changedId = slotId ?? same?.id;
+    const slot = changedId
+      ? await this.#repository.updateSlot(changedId, { ...fields, groupIds })
+      : await this.#repository.createSlot({ ...fields, groupIds, semesterId: semester.id });
+    // A changed slot: its future sessions that were already generated change with it.
+    if (changedId) await this.#regenerateSlot(slot);
+    const details = { course: course.code, ...fields, groups: slot.groups.map(({ group }) => group.name) };
+    await this.#record(actor, AuditAction.TIMETABLE_SLOT_SAVED, slot.id, details);
     return slotView(slot);
   }
 
@@ -363,6 +392,12 @@ export class SessionsService extends ISessionsService {
     const result = { created, skipped: sessions.length - created };
     await this.#record(actor, AuditAction.TIMETABLE_GENERATED, semesterId, { semester: semester.name, ...result });
     return result;
+  }
+
+  async getTeaching(courseId) {
+    const teaching = await this.#repository.findTeaching(courseId);
+    if (!teaching) throw new NotFoundError('Lënda nuk u gjet.');
+    return new CourseTeaching(teaching);
   }
 
   // ---------- observers ----------
@@ -480,19 +515,19 @@ export class SessionsService extends ISessionsService {
     return semester;
   }
 
-  /** Refuses a slot that overlaps another slot in the same room, or of the same professor, on the same weekday. */
-  async #checkOverlap(semesterId, slotId, { professorId, roomId, weekday, startTime, endTime }) {
-    const start = TimetableSessionFactory.minutes(startTime);
-    const end = TimetableSessionFactory.minutes(endTime);
-    for (const other of await this.#repository.findSlotsOnWeekday(semesterId, weekday)) {
-      if (other.id === slotId) continue;
-      const overlaps =
-        start < TimetableSessionFactory.minutes(other.endTime) && TimetableSessionFactory.minutes(other.startTime) < end;
-      if (!overlaps) continue;
-      const when = `${other.startTime}–${other.endTime} (${other.course.code})`;
-      if (other.roomId === roomId) throw new InvalidStateError(`Salla ${other.room.name} është e zënë ${when}.`);
-      if (other.professorId === professorId) throw new InvalidStateError(`Profesori ka orë tjetër ${when}.`);
-    }
+  /**
+   * Finds the place of a lesson among the others of its day: its own, or in the same lesson that is already there.
+   * @param {import('./LessonClashRules.js').Lesson} lesson
+   * @param {import('./LessonClashRules.js').Lesson[]} others
+   * @returns {{same: object | null, added: {id: string, name: string}[]}} the lesson to join, and the groups it lacks
+   * @throws InvalidStateError (a clash, or nothing to add to the lesson that is already there)
+   */
+  #fitIn(lesson, others, { join = true } = {}) {
+    const same = join ? this.#clashRules.findSame(lesson, others) : null;
+    const added = lesson.groups.filter((group) => !same?.groups.some((g) => g.id === group.id));
+    if (same && (same.wholeCourse || added.length === 0)) throw new InvalidStateError('Kjo orë ekziston tashmë.');
+    this.#clashRules.check({ ...lesson, groups: added }, others.filter((other) => other !== same));
+    return { same, added };
   }
 
   /** Replaces the future SCHEDULED sessions of a changed slot, if any had been generated. */
@@ -591,6 +626,50 @@ function checkTimes(startTime, endTime) {
   }
 }
 
+/**
+ * The chosen groups of a lesson; every one must take the course.
+ * None is only for a course that is not assigned to groups: the lesson is for the whole course.
+ * @returns {{id: string, name: string}[]} @throws InvalidInputError
+ */
+function chosenGroups(course, groupIds = []) {
+  const ofCourse = course.groups.map(({ group }) => group);
+  if (groupIds.some((id) => !ofCourse.some((group) => group.id === id))) {
+    throw new InvalidInputError(`Jo të gjitha grupet e zgjedhura e kanë lëndën ${course.code}.`);
+  }
+  if (groupIds.length === 0 && ofCourse.length > 0) {
+    throw new InvalidInputError(`Zgjidhni së paku një grup për lëndën ${course.code}.`);
+  }
+  return ofCourse.filter((group) => groupIds.includes(group.id));
+}
+
+/** What LessonClashRules needs of a record; a lesson for the whole course keeps all the course's groups busy. */
+function lessonOf(record, start, end, label) {
+  const wholeCourse = record.groups.length === 0;
+  return {
+    id: record.id,
+    courseId: record.courseId,
+    professorId: record.professorId,
+    roomId: record.roomId,
+    roomName: record.room.name,
+    start,
+    end,
+    label: `${label} (${record.course.code})`,
+    wholeCourse,
+    groups: (wholeCourse ? record.course.groups : record.groups).map(({ group }) => group),
+  };
+}
+
+function slotLesson(slot) {
+  const [start, end] = [slot.startTime, slot.endTime].map((time) => TimetableSessionFactory.minutes(time));
+  return lessonOf(slot, start, end, `${slot.startTime}–${slot.endTime}`);
+}
+
+function sessionLesson(session) {
+  const { startTime, endTime } = session;
+  const label = [startTime, endTime].map((time) => TimetableSessionFactory.timeOf(time)).join('–');
+  return lessonOf(session, startTime.getTime(), endTime.getTime(), label);
+}
+
 /** A slot record as TimetableSessionFactory needs it. */
 function slotData(slot) {
   return {
@@ -602,7 +681,7 @@ function slotData(slot) {
     startTime: slot.startTime,
     endTime: slot.endTime,
     lateAfterMinutes: slot.course.lateAfterMinutes,
-    groupIds: (slot.groups ?? []).map((g) => g.groupId),
+    groupIds: slot.groups.map(({ group }) => group.id),
   };
 }
 
@@ -619,7 +698,9 @@ function slotView(slot) {
     professorName: [professor.title, professor.firstName, professor.lastName].filter(Boolean).join(' '),
     roomId: slot.roomId,
     roomName: slot.room.name,
+    locationId: slot.room.location?.id ?? null,
     locationName: slot.room.location?.name ?? null,
+    groups: slot.groups.map(({ group }) => ({ id: group.id, name: group.name })),
     weekday: slot.weekday,
     startTime: slot.startTime,
     endTime: slot.endTime,

@@ -21,7 +21,8 @@ export class IReportsService {
   }
 
   /**
-   * The attendance report of one course for one period (FR-10). Changes nothing.
+   * The attendance report of one course for one period (FR-10), for the groups the professor teaches in it.
+   * Students of other groups who came are listed as guests and count in no number. Changes nothing.
    * @param {string} courseId
    * @param {string} professorId the logged-in professor
    * @param {Date} from start of the period (inclusive)
@@ -34,7 +35,8 @@ export class IReportsService {
   }
 
   /**
-   * The same report as a file of a registered format (CSV, PDF, XLSX; FR-11). Changes nothing.
+   * The same report as a file of a registered format (CSV, PDF, XLSX; FR-11). The exporter also gets
+   * `sessionList`, one row per student per session. Changes nothing.
    * @param {string} courseId
    * @param {string} professorId
    * @param {Date} from
@@ -57,7 +59,7 @@ export class IReportsService {
   }
 
   /**
-   * Weekly attendance rate and a weekday × start-hour heatmap of the course, over every
+   * Weekly attendance rate and a weekday × start-hour heatmap of the professor's groups, over every
    * CLOSED session up to now (Phase 6 charts). Changes nothing.
    * @param {string} courseId
    * @param {string} professorId the logged-in professor
@@ -69,7 +71,7 @@ export class IReportsService {
   }
 
   /**
-   * The course's students with limitStatus WARNING or OVER_LIMIT: over the limit first, then by
+   * The professor's own students of the course with limitStatus WARNING or OVER_LIMIT: over the limit first, then by
    * unexcused absences (most first), then by name. Changes nothing.
    * @param {string} courseId
    * @param {string} professorId the logged-in professor
@@ -81,7 +83,7 @@ export class IReportsService {
   }
 
   /**
-   * Pairs of active students who scan within seconds of each other in nearly every closed session,
+   * Pairs of the professor's own active students who scan within seconds of each other in nearly every closed session,
    * more often than chance explains (PairDetector). A hint for the professor; changes nothing.
    * @param {string} courseId
    * @param {string} professorId the logged-in professor
@@ -95,7 +97,7 @@ export class IReportsService {
 
   /**
    * The limit standing of the given students (only those with an ACTIVE enrollment) in a course.
-   * Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
+   * Each one has `professorIds`: who teaches their home group. Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
    * @param {string} courseId
    * @param {string[]} studentIds
    * @returns {Promise<{ course: object, students: object[] }>}

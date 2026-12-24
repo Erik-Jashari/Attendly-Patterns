@@ -234,7 +234,7 @@ export function createApp() {
   reportsService.registerExporter(new XlsxReportExporter());
   // Observer: after new absences, students near or over the limit are warned (and professors on crossing).
   attendanceService.addAbsencesRecordedListener(
-    new AbsenceLimitWarner({ reports: reportsService, repository: reportsRepository, notifications: notificationService }),
+    new AbsenceLimitWarner({ reports: reportsService, notifications: notificationService }),
   );
   // The professor's count of the people in the room, compared with the marked students.
   const headcountService = new HeadcountService({
@@ -254,7 +254,7 @@ export function createApp() {
     audit,
   });
   // Observer: professors hear about new justifications, students about the decision.
-  justificationsService.addObserver(new NotificationObserver(notificationService, justificationsRepository));
+  justificationsService.addObserver(new NotificationObserver(notificationService));
 
   // Closes OPEN sessions at most 60 s after their endTime (and, at startup, those that ended while down).
   // Started after all listeners are registered, so even the first close reaches every observer.

@@ -59,10 +59,14 @@ export class NotificationsRepository {
     await this.#db.user.update({ where: { id: userId }, data: { emailNotifications: enabled } });
   }
 
-  /** The active students of a course (shared Enrollment data), e.g. to tell them a session is cancelled. */
-  async findEnrolledStudentIds(courseId) {
+  /**
+   * The active students of a course (shared Enrollment data) with one of these home groups; without
+   * groups, all of them. E.g. to tell them a session is cancelled.
+   */
+  async findEnrolledStudentIds(courseId, groupIds) {
+    const homeGroupId = groupIds.length > 0 ? { in: groupIds } : undefined;
     const rows = await this.#db.enrollment.findMany({
-      where: { courseId, status: 'ACTIVE', student: { isActive: true } },
+      where: { courseId, status: 'ACTIVE', student: { isActive: true, homeGroupId } },
       select: { studentId: true },
     });
     return rows.map((row) => row.studentId);

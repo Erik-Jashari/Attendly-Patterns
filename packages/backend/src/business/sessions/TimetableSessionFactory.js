@@ -82,6 +82,11 @@ export class TimetableSessionFactory {
     return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hours, minutes);
   }
 
+  /** The local time of a moment as "HH:MM", the opposite of at(). @param {Date} date */
+  static timeOf(date) {
+    return [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  }
+
   /** "HH:MM" → minutes after midnight, e.g. "10:30" → 630 */
   static minutes(hhmm) {
     const [hours, minutes] = hhmm.split(':').map(Number);

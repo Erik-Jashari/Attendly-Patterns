@@ -51,8 +51,8 @@ function origin(record) {
  * both need a note and are recorded in the audit log.
  * A session with groups shows one section per group, and the students of other groups at the end.
  * The list reloads when the server reports a change (live events), not on a timer.
- * `onCountChange(n)` (optional) gets the number of marked students after every reload,
- * e.g. for the live counter of the projector view.
+ * `onCountChange(own, guests)` (optional) gets the number of marked students after every reload, those of
+ * the session's groups and those of other groups, e.g. for the live counter of the projector view.
  */
 export default function LiveAttendanceList({ sessionId, onCountChange }) {
   const [roster, setRoster] = useState(null);
@@ -96,8 +96,8 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
   const markedCount = marked.length;
 
   useEffect(() => {
-    if (roster) onCountChange?.(markedCount);
-  }, [roster, markedCount, onCountChange]);
+    if (roster) onCountChange?.(ownMarked, markedCount - ownMarked);
+  }, [roster, ownMarked, markedCount, onCountChange]);
 
   async function save(row, status, note) {
     if (row.record) await changeRecord(row.record.id, status, note);

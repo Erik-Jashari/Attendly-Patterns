@@ -13,6 +13,7 @@ import { LimitStatus } from '../src/business/reports/LimitStatus.js';
 import { ReportsService } from '../src/business/reports/ReportsService.js';
 import { StudentSummary } from '../src/business/reports/StudentSummary.js';
 import { XlsxReportExporter } from '../src/business/reports/XlsxReportExporter.js';
+import { CourseTeaching } from '../src/business/sessions/CourseTeaching.js';
 import { ReportsRepository } from '../src/data/reports/ReportsRepository.js';
 import { createToken } from '../src/common/auth/token.js';
 import { DomainErrorCode } from '../src/common/errors/domain-errors.js';
@@ -95,8 +96,13 @@ test('ReportsRepository.teachesCourse asks for the "teaches" link and returns a 
 test('ReportsRepository.findActiveStudents returns only the students of ACTIVE enrollments', async () => {
   let where;
   const student = { id: 's1', studentNumber: '001', firstName: 'A', lastName: 'B' };
-  const db = { enrollment: { findMany: async (q) => { where = q.where; return [{ student }]; } } };
-  assert.deepEqual(await new ReportsRepository(db).findActiveStudents('k1'), [student]);
+  const homeGroup = { id: 'g1', name: 'G1a', direction: { name: 'Inxhinieri' }, location: { name: 'Prizren' } };
+  const enrolled = [{ student: { ...student, homeGroup } }, { student: { ...student, homeGroup: null } }];
+  const db = { enrollment: { findMany: async (q) => { where = q.where; return enrolled; } } };
+  assert.deepEqual(await new ReportsRepository(db).findActiveStudents('k1'), [
+    { ...student, group: { id: 'g1', name: 'G1a', direction: 'Inxhinieri', location: 'Prizren' } },
+    { ...student, group: null },
+  ]);
   assert.deepEqual(where, { courseId: 'k1', status: 'ACTIVE' });
 });
 
@@ -135,7 +141,9 @@ function setupReports() {
       if (id === 'k1') return { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: this.maxAbsences };
       return null;
     },
-    async findCourseProfessorIds(id) { return id === 'k1' ? ['p1', 'p9'] : []; },
+    async findStudents(ids) { return (await this.findActiveStudents()).filter((s) => ids.includes(s.id)); },
+    async findProfessors() { return []; },
+    async findGroups() { return []; },
     async findAllCoursesWithStudents() {
       return [
         { id: 'k2', code: 'DB201', name: 'Databaza', maxAbsences: 3, professors: [], studentIds: ['s1'] },
@@ -175,6 +183,7 @@ function setupReports() {
   };
   const sessionsService = {
     async getSession(id) { getSessionCalls.push(id); return sessions.get(id); },
+    async getTeaching() { return new CourseTeaching({ professorIds: ['p1', 'p9'], lessons: [], sessions: [] }); },
   };
   const now = new Date('2026-12-13T12:00:00Z');
   const service = new ReportsService({ repository, attendance, sessions: sessionsService, now: () => now });
@@ -254,7 +263,7 @@ test('CsvReportExporter: BOM, header, one row per student, quoting', async () =>
   assert.ok(text.startsWith('﻿Nr. i studentit,Emri,'));
   const lines = text.trimEnd().split('\r\n');
   assert.equal(lines.length, 1 + report.students.length);
-  assert.equal(lines[1], '001,Arta Berisha,0,0,2,0,0,3,OVER_LIMIT');
+  assert.equal(lines[1], '001,Arta Berisha,,,0,0,0,2,0,0,3,OVER_LIMIT');
   assert.equal(new CsvReportExporter().escape('Gashi, "Bl"'), '"Gashi, ""Bl"""');
 });
 
@@ -414,15 +423,216 @@ test('XlsxReportExporter: registered like the others; a real workbook with %, fi
   await workbook.xlsx.load(file.content);
   const sheet = workbook.getWorksheet('Raporti');
   assert.equal(sheet.getCell('A2').value, 'Lënda: SE101 - Software');
-  assert.equal(sheet.getRow(7).getCell(1).value, 'Nr. i studentit');
-  const arta = sheet.getRow(8);
-  assert.deepEqual([arta.getCell(1).value, arta.getCell(2).value, arta.getCell(5).value], ['001', 'Arta Berisha', 2]);
-  assert.equal(arta.getCell(7).value, 0); // 0 % as a number
-  assert.equal(arta.getCell(7).numFmt, '0.0%');
-  assert.equal(arta.getCell(9).value, 'Mbi limitin');
+  assert.equal(sheet.getRow(8).getCell(1).value, 'Nr. i studentit');
+  const arta = sheet.getRow(9);
+  assert.deepEqual([arta.getCell(1).value, arta.getCell(2).value, arta.getCell(8).value], ['001', 'Arta Berisha', 2]);
+  assert.equal(arta.getCell(10).value, 0); // 0 % as a number
+  assert.equal(arta.getCell(10).numFmt, '0.0%');
+  assert.equal(arta.getCell(12).value, 'Mbi limitin');
   assert.equal(arta.getCell(1).fill.fgColor.argb, 'FFFDE2E1'); // OVER_LIMIT row is red
-  assert.equal(sheet.getRow(9).getCell(7).value, 1); // Blerim: 100 %
-  assert.equal(sheet.getRow(9).getCell(1).fill, undefined); // OK row is not coloured
+  assert.equal(sheet.getRow(10).getCell(10).value, 1); // Blerim: 100 %
+  assert.equal(sheet.getRow(10).getCell(1).fill, undefined); // OK row is not coloured
+});
+
+// ---------- one course, two professors: groups and visits ----------
+
+const GROUPS = [
+  { id: 'g6', name: 'G6a', direction: 'Shkenca', location: 'Dukagjini' },
+  { id: 'g10', name: 'G10a', direction: null, location: 'Dukagjini' },
+  { id: 'g1', name: 'G1a', direction: 'Inxhinieri', location: 'Dukagjini' },
+  { id: 'g2', name: 'G2a', direction: 'Rrjete', location: 'Dukagjini' },
+];
+const groupOf = (id) => GROUPS.find((g) => g.id === id) ?? null;
+
+/**
+ * p1 teaches G1a, G2a and G10a together (c1, Tuesday), p2 teaches G6a (c2, Thursday). Ana (G1a) missed Tuesday
+ * and followed Thursday with G6a; Cen (G6a) missed Thursday. `change` edits this before a test.
+ */
+function setupGroups(change = () => {}) {
+  const named = (...ids) => ids.map((id) => ({ id, name: groupOf(id).name, direction: groupOf(id).direction }));
+  const at = (d) => ({ date: day(d), startTime: day(d), courseId: 'k1', status: 'CLOSED' });
+  const data = {
+    students: [
+      { id: 'ana', studentNumber: '1', firstName: 'Ana', lastName: 'A', group: groupOf('g1') },
+      { id: 'dea', studentNumber: '4', firstName: 'Dea', lastName: 'B', group: groupOf('g10') },
+      { id: 'cen', studentNumber: '3', firstName: 'Cen', lastName: 'C', group: groupOf('g6') },
+      { id: 'ben', studentNumber: '2', firstName: 'Ben', lastName: 'D', group: groupOf('g2') },
+    ],
+    sessions: {
+      c1: { id: 'c1', professorId: 'p1', groups: named('g1', 'g2', 'g10'), ...at(8) },
+      c2: { id: 'c2', professorId: 'p2', groups: named('g6'), ...at(10) },
+    },
+    records: {
+      anaTue: { studentId: 'ana', sessionId: 'c1', homeGroupId: 'g1', status: 'COVERED', coveredWith: { groups: ['G6a'], professor: 'Dr. Dy', date: day(10) } },
+      benTue: { studentId: 'ben', sessionId: 'c1', homeGroupId: 'g2', status: 'PRESENT' },
+      deaTue: { studentId: 'dea', sessionId: 'c1', homeGroupId: 'g10', status: 'ABSENT' },
+      anaThu: { studentId: 'ana', sessionId: 'c2', homeGroupId: 'g1', status: 'PRESENT' },
+      cenThu: { studentId: 'cen', sessionId: 'c2', homeGroupId: 'g6', status: 'ABSENT' },
+    },
+    notCounted: [], // ids of records that AttendanceService.getRecords() leaves out by default
+    maxAbsences: 3,
+  };
+  change(data);
+  const records = Object.entries(data.records).map(([id, r]) => ({ id, coveredWith: null, ...r }));
+  const repository = {
+    async findCourse() { return { id: 'k1', code: 'DSS301', name: 'Dizajni', maxAbsences: data.maxAbsences }; },
+    async teachesCourse(professorId) { return ['p1', 'p2'].includes(professorId); },
+    async findActiveStudents() { return data.students; },
+    async findStudents(ids) { return data.students.filter((s) => ids.includes(s.id)); },
+    async findProfessors(ids) {
+      return [{ id: 'p1', title: 'Prof.', firstName: 'Një', lastName: 'P' }, { id: 'p2', title: null, firstName: 'Dy', lastName: 'P' }].filter((p) => ids.includes(p.id));
+    },
+    async findGroups(ids) { return GROUPS.filter((g) => ids.includes(g.id)); },
+  };
+  const service = new ReportsService({
+    repository,
+    attendance: {
+      async getRecords(_courseId, _from, _to, { all = false } = {}) {
+        return records.filter((r) => all || !data.notCounted.includes(r.id));
+      },
+    },
+    sessions: {
+      async getSession(id) { return data.sessions[id]; },
+      async getTeaching() {
+        return new CourseTeaching({
+          professorIds: ['p1', 'p2'],
+          lessons: [{ professorId: 'p1', groupIds: ['g1', 'g2', 'g10'] }, { professorId: 'p2', groupIds: ['g6'] }],
+          sessions: [],
+        });
+      },
+    },
+    now: () => day(13),
+  });
+  return { service, repository };
+}
+const reportOf = (service, professorId) => service.generateReport('k1', professorId, day(7), day(13));
+/** The session list, taken from what an exporter gets. */
+async function sessionListOf(service, professorId) {
+  let list;
+  service.registerExporter({ format: () => 'x', export: (report) => { list = report.sessionList; return { mimeType: '', content: Buffer.alloc(0) }; } });
+  await service.exportReport('k1', professorId, day(7), day(13), 'x');
+  return list.map((r) => [r.date.getUTCDate(), r.fullName, r.group, r.followedWith, r.professor, r.status]);
+}
+
+test('two groups of different directions in one lesson: the own students sorted by group, and no guests', async () => {
+  const report = await reportOf(setupGroups().service, 'p1');
+  assert.deepEqual(report.students.map((s) => [s.fullName, s.group.name, s.group.direction]), [
+    ['Ana A', 'G1a', 'Inxhinieri'],
+    ['Ben D', 'G2a', 'Rrjete'],
+    ['Dea B', 'G10a', null], // after G2a, not after G1a
+  ]);
+  assert.deepEqual(report.groups.map((g) => [g.name, g.students, g.attendanceRate]), [['G1a', 1, 100], ['G2a', 1, 100], ['G10a', 1, 0]]);
+  assert.deepEqual(report.guests, []);
+});
+
+test('a visit counts for the student in the report of their own professor', async () => {
+  const report = await reportOf(setupGroups().service, 'p1');
+  const [ana] = report.students;
+  assert.deepEqual([ana.present, ana.visits, ana.absent, ana.attendanceRate], [1, 1, 0, 100]);
+  assert.equal(report.attendanceRate, 66.7); // Ana and Ben of three
+});
+
+test('in the report of the other professor the visitor is a guest and changes no number', async () => {
+  const report = await reportOf(setupGroups().service, 'p2');
+  assert.deepEqual(report.students.map((s) => s.fullName), ['Cen C']);
+  assert.deepEqual([report.attendanceRate, report.groups[0].attendanceRate], [0, 0]); // Cen was absent; Ana does not help
+  assert.deepEqual(report.guests, [{
+    studentId: 'ana', studentNumber: '1', fullName: 'Ana A', group: groupOf('g1'), professors: ['Prof. Një P'],
+    visits: [{ date: day(10), status: 'PRESENT' }],
+  }]);
+});
+
+test('the session list shows a visit to both professors', async () => {
+  const { service } = setupGroups();
+  assert.deepEqual(await sessionListOf(service, 'p1'), [
+    [8, 'Ana A', 'G1a', 'G6a', 'Prof. Një P', 'COVERED'],
+    [8, 'Ben D', 'G2a', 'G2a', 'Prof. Një P', 'PRESENT'],
+    [8, 'Dea B', 'G10a', '', 'Prof. Një P', 'ABSENT'],
+    [10, 'Ana A', 'G1a', 'G6a', 'Dy P', 'PRESENT'],
+  ]);
+  assert.deepEqual(await sessionListOf(service, 'p2'), [
+    [10, 'Ana A', 'G1a', 'G6a', 'Dy P', 'PRESENT'],
+    [10, 'Cen C', 'G6a', '', 'Dy P', 'ABSENT'],
+  ]);
+});
+
+test('a lecture followed twice counts once, and the visit is still listed', async () => {
+  const { service } = setupGroups(({ records, notCounted }) => {
+    Object.assign(records.anaTue, { status: 'PRESENT', coveredWith: null });
+    notCounted.push('anaThu');
+  });
+  const [ana] = (await reportOf(service, 'p1')).students;
+  assert.deepEqual([ana.present, ana.visits], [1, 0]);
+  assert.equal((await reportOf(service, 'p2')).guests.length, 1);
+  assert.equal((await sessionListOf(service, 'p1')).filter(([, name]) => name === 'Ana A').length, 2);
+});
+
+test('a rejected visit is no guest and not in the list', async () => {
+  const { service } = setupGroups(({ records, notCounted }) => {
+    Object.assign(records.anaTue, { status: 'ABSENT', coveredWith: null });
+    records.anaThu.status = 'ABSENT';
+    notCounted.push('anaThu');
+  });
+  assert.deepEqual((await reportOf(service, 'p2')).guests, []);
+  assert.deepEqual((await sessionListOf(service, 'p2')).map(([, name]) => name), ['Cen C']);
+  assert.equal((await reportOf(service, 'p1')).students[0].absent, 1);
+});
+
+test('a student who changed group: the row follows them, the old group keeps its percentage', async () => {
+  const { service } = setupGroups(({ students }) => { students.find((s) => s.id === 'ben').group = groupOf('g6'); });
+  const old = await reportOf(service, 'p1');
+  assert.deepEqual(old.students.map((s) => s.fullName), ['Ana A', 'Dea B']);
+  assert.equal(old.attendanceRate, 66.7); // Ben was there as a student of G2a
+  const now = await reportOf(service, 'p2');
+  assert.deepEqual(now.students.map((s) => [s.fullName, s.present]), [['Cen C', 0], ['Ben D', 1]]);
+  assert.equal(now.attendanceRate, 0);
+});
+
+test('trends: a visit counts for the student, but the session of the other professor does not', async () => {
+  const trends = await setupGroups().service.getCourseTrends('k1', 'p1');
+  assert.deepEqual(trends.weeks.map((w) => [w.sessions, w.present, w.absent, w.attendanceRate]), [[1, 2, 1, 66.7]]);
+  assert.deepEqual(trends.heatmap.map((c) => [c.weekday, c.sessions, c.attendanceRate]), [[1, 1, 50]]);
+});
+
+test('students at risk: only those of the professor\'s groups', async () => {
+  const { service } = setupGroups((data) => { data.maxAbsences = 2; });
+  const names = async (id) => (await service.getAtRiskStudents('k1', id)).students.map((s) => s.fullName);
+  assert.deepEqual([await names('p1'), await names('p2')], [['Dea B'], ['Cen C']]);
+});
+
+test('over the limit: the professor of the student\'s group is told, not every professor of the course', async () => {
+  const { warner, sent } = setupWarner(() => setupGroups((data) => {
+    data.maxAbsences = 1;
+    data.records.cenOld = { studentId: 'cen', sessionId: 'c0', homeGroupId: 'g6', status: 'ABSENT' };
+    data.sessions.c0 = { ...data.sessions.c2, id: 'c0', date: day(3), startTime: day(3) };
+  }));
+  await warner.onAbsencesRecorded({ sessionId: 'c2', courseId: 'k1', studentIds: ['cen'] });
+  assert.deepEqual(sent.map((n) => n.userIds), [['cen'], ['p2']]);
+  assert.match(sent[1].body, /Cen C \(3, G6a\) ka 2 mungesa/);
+});
+
+test('XlsxReportExporter: the group columns, the percentages per group and the sheet with one row per session', async () => {
+  const { service } = setupGroups();
+  service.registerExporter(new XlsxReportExporter());
+  const file = await service.exportReport('k1', 'p1', day(7), day(13), 'xlsx');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(file.content);
+  const totals = workbook.getWorksheet('Raporti');
+  assert.equal(totals.getCell('C6').value, 'G1a 100%, G2a 100%, G10a 0%');
+  assert.deepEqual(totals.getRow(9).values.slice(1, 8), ['1', 'Ana A', 'G1a', 'Inxhinieri', 1, 0, 1]);
+  const list = workbook.getWorksheet('Sipas seancave');
+  assert.equal(list.rowCount, 5);
+  assert.deepEqual(list.getRow(1).values.slice(1), [
+    'Data', 'Ora', 'Lënda', 'Nr. i studentit', 'Studenti', 'Grupi i studentit', 'E ndoqi me grupin', 'Profesori', 'Statusi',
+  ]);
+  const [date, , ...rest] = list.getRow(2).values.slice(1);
+  assert.deepEqual(date, day(8));
+  assert.deepEqual(rest, ['DSS301 Dizajni', '1', 'Ana A', 'G1a', 'G6a', 'Prof. Një P', 'Me grup tjetër']);
+});
+
+test('GET /courses/:id does not carry the long session list', async () => {
+  const report = await reportOf(setupGroups().service, 'p1');
+  assert.equal('sessionList' in JSON.parse(JSON.stringify(report)), false);
 });
 
 // ---------- trends, at-risk, university overview (Phase 6) ----------
@@ -493,11 +703,11 @@ test('getUniversityOverview: one row per course, CLOSED sessions only, and the o
 
 // ---------- AbsenceLimitWarner (Observer of attendance, Phase 6) ----------
 
-function setupWarner() {
-  const { service, repository } = setupReports();
+function setupWarner(setup = setupReports) {
+  const { service, repository } = setup();
   const sent = [];
   const notifications = { async notify(userIds, message) { sent.push({ userIds, ...message }); return userIds.length; } };
-  const warner = new AbsenceLimitWarner({ reports: service, repository, notifications });
+  const warner = new AbsenceLimitWarner({ reports: service, notifications });
   return { warner, sent, repository };
 }
 

@@ -10,11 +10,18 @@ const SESSION_INCLUDE = Object.freeze({
   },
 });
 
+/** The groups of a course, a slot or a session, by name. */
+const GROUP_NAMES = Object.freeze({
+  select: { group: { select: { id: true, name: true } } },
+  orderBy: { group: { name: 'asc' } },
+});
+
+/** The course's groups are for the clash check: a slot without groups is for all of them. */
 const SLOT_INCLUDE = Object.freeze({
-  course: { select: { code: true, name: true, lateAfterMinutes: true } },
+  course: { select: { code: true, name: true, lateAfterMinutes: true, groups: GROUP_NAMES } },
   professor: { select: { firstName: true, lastName: true, title: true } },
-  room: { select: { name: true, location: { select: { name: true } } } },
-  groups: { select: { groupId: true } },
+  room: { select: { name: true, location: { select: { id: true, name: true } } } },
+  groups: GROUP_NAMES,
 });
 
 /**
@@ -38,20 +45,23 @@ export class SessionsRepository {
     return this.#db.classSession.findUnique({ where: { id }, include: SESSION_INCLUDE });
   }
 
-  /**
-   * The professor's sessions on one day, ordered by startTime, each with the number of students
-   * actively enrolled in its course (Enrollment is shared data), for the "12 / 40" counter.
-   */
+  /** The professor's sessions on one day, ordered by startTime. */
   findByProfessorAndDate(professorId, date) {
     return this.#db.classSession.findMany({
       where: { professorId, date },
       orderBy: { startTime: 'asc' },
-      include: {
-        ...SESSION_INCLUDE,
-        course: {
-          select: { code: true, name: true, _count: { select: { enrollments: { where: { status: 'ACTIVE' } } } } },
-        },
-      },
+      include: SESSION_INCLUDE,
+    });
+  }
+
+  /**
+   * How many students are actively enrolled in the course (shared data) with one of these home groups;
+   * without groups, how many in the whole course.
+   * @returns {Promise<number>}
+   */
+  countStudents(courseId, groupIds) {
+    return this.#db.enrollment.count({
+      where: { courseId, status: 'ACTIVE', student: groupIds.length > 0 ? { homeGroupId: { in: groupIds } } : undefined },
     });
   }
 
@@ -93,9 +103,31 @@ export class SessionsRepository {
     return count === 1;
   }
 
-  /** @returns the created SessionRecord (with course and room) */
-  createSession(data) {
-    return this.#db.classSession.create({ data, include: SESSION_INCLUDE });
+  /** Every session of a day that takes a room (SCHEDULED or OPEN), with its groups and those of its course. */
+  findActiveOnDate(date) {
+    return this.#db.classSession.findMany({
+      where: { date, status: { in: ['SCHEDULED', 'OPEN'] } },
+      include: {
+        course: { select: { code: true, groups: GROUP_NAMES } },
+        room: { select: { name: true } },
+        groups: GROUP_NAMES,
+      },
+    });
+  }
+
+  /** @returns the created SessionRecord (with course, room and groups) */
+  createSession({ groupIds, ...data }) {
+    return this.#db.classSession.create({
+      data: { ...data, groups: { create: groupIds.map((groupId) => ({ groupId })) } },
+      include: SESSION_INCLUDE,
+    });
+  }
+
+  addSessionGroups(sessionId, groupIds) {
+    return this.#db.sessionGroup.createMany({
+      data: groupIds.map((groupId) => ({ sessionId, groupId })),
+      skipDuplicates: true,
+    });
   }
 
   /**
@@ -166,7 +198,7 @@ export class SessionsRepository {
 
   // ---------- shared data the sessions module reads ----------
 
-  /** @returns {{id, code, semesterId, lateAfterMinutes, professors: {id}[]} | null} */
+  /** @returns {{id, code, semesterId, lateAfterMinutes, professors: {id}[], groups: {group: {id, name}}[]} | null} */
   findCourse(id) {
     return this.#db.course.findUnique({
       where: { id },
@@ -176,8 +208,34 @@ export class SessionsRepository {
         semesterId: true,
         lateAfterMinutes: true,
         professors: { select: { id: true } },
+        groups: GROUP_NAMES,
       },
     });
+  }
+
+  /**
+   * The active professors of a course, and who has which groups in its weekly lessons and in its sessions
+   * (without the cancelled ones).
+   * @returns {Promise<{professorIds: string[], lessons: {professorId: string, groupIds: string[]}[],
+   *   sessions: {professorId: string, groupIds: string[]}[]} | null>}
+   */
+  async findTeaching(courseId) {
+    const lesson = { professorId: true, groups: { select: { groupId: true } } };
+    const course = await this.#db.course.findUnique({
+      where: { id: courseId },
+      select: {
+        professors: { where: { isActive: true }, select: { id: true } },
+        timetable: { select: lesson },
+        sessions: { where: { status: { not: 'CANCELLED' }, groups: { some: {} } }, select: lesson },
+      },
+    });
+    if (!course) return null;
+    const withIds = ({ professorId, groups }) => ({ professorId, groupIds: groups.map(({ groupId }) => groupId) });
+    return {
+      professorIds: course.professors.map(({ id }) => id),
+      lessons: course.timetable.map(withIds),
+      sessions: course.sessions.map(withIds),
+    };
   }
 
   findRoom(id) {
@@ -267,12 +325,20 @@ export class SessionsRepository {
     return this.#db.timetableSlot.findMany({ where: { semesterId, weekday }, include: SLOT_INCLUDE });
   }
 
-  createSlot(data) {
-    return this.#db.timetableSlot.create({ data, include: SLOT_INCLUDE });
+  createSlot({ groupIds, ...data }) {
+    return this.#db.timetableSlot.create({
+      data: { ...data, groups: { create: groupIds.map((groupId) => ({ groupId })) } },
+      include: SLOT_INCLUDE,
+    });
   }
 
-  updateSlot(id, data) {
-    return this.#db.timetableSlot.update({ where: { id }, data, include: SLOT_INCLUDE });
+  /** `groupIds` replaces the whole list. */
+  updateSlot(id, { groupIds, ...data }) {
+    const groups = {
+      deleteMany: { groupId: { notIn: groupIds } },
+      createMany: { data: groupIds.map((groupId) => ({ groupId })), skipDuplicates: true },
+    };
+    return this.#db.timetableSlot.update({ where: { id }, data: { ...data, groups }, include: SLOT_INCLUDE });
   }
 
   deleteSlot(id) {

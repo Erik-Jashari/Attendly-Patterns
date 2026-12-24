@@ -67,6 +67,28 @@
   margin: 20px 0 0;
 }
 
+/* The percentage of each group, above the list of students. */
+.rp-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-groups li {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.rp-guests {
+  margin-top: 20px;
+}
+.rp-guests h4,
+.rp-guests > p {
+  margin: 0 0 4px;
+}
+
 .rp-card-title {
   margin: 0;
   color: var(--text-h);

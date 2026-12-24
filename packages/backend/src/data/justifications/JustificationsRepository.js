@@ -15,7 +15,7 @@ const FIELDS = Object.freeze({
   reviewComment: true,
   documentName: true,
   documentType: true,
-  student: { select: { firstName: true, lastName: true, studentNumber: true } },
+  student: { select: { firstName: true, lastName: true, studentNumber: true, homeGroup: { select: { id: true, name: true } } } },
   course: { select: { code: true, name: true } },
   reviewer: { select: { firstName: true, lastName: true } },
 });
@@ -43,7 +43,16 @@ export class JustificationsRepository {
   findDocument(id) {
     return this.#db.justification.findUnique({
       where: { id },
-      select: { id: true, studentId: true, courseId: true, documentName: true, documentType: true, documentData: true },
+      select: {
+        id: true,
+        studentId: true,
+        courseId: true,
+        reviewerId: true,
+        documentName: true,
+        documentType: true,
+        documentData: true,
+        student: { select: { homeGroup: { select: { id: true } } } },
+      },
     });
   }
 
@@ -51,11 +60,27 @@ export class JustificationsRepository {
     return this.#db.justification.findMany({ where: { studentId }, select: FIELDS });
   }
 
-  /** Pending ones oldest first (first come, first decided); decided ones newest first. At most 200. */
-  findForCourses(courseIds, statuses) {
+  /**
+   * What a professor sees: in each course, the justifications of all students except those of `notGroupIds`, and
+   * the ones this professor decided. Pending ones oldest first (first come, first decided); decided ones newest
+   * first. At most 200.
+   * @param {string} professorId
+   * @param {{courseId: string, notGroupIds: string[]}[]} courses
+   * @param {string[]} statuses
+   */
+  findForProfessor(professorId, courses, statuses) {
     const pending = statuses.length === 1 && statuses[0] === 'PENDING';
     return this.#db.justification.findMany({
-      where: { courseId: { in: courseIds }, status: { in: statuses } },
+      where: {
+        status: { in: statuses },
+        OR: [
+          { reviewerId: professorId },
+          ...courses.map(({ courseId, notGroupIds }) => ({
+            courseId,
+            student: { OR: [{ homeGroupId: null }, { homeGroupId: { notIn: notGroupIds } }] },
+          })),
+        ],
+      },
       select: FIELDS,
       orderBy: pending ? { submittedAt: 'asc' } : { reviewedAt: 'desc' },
       take: 200,
@@ -84,21 +109,8 @@ export class JustificationsRepository {
     });
   }
 
-  async teachesCourse(professorId, courseId) {
-    const count = await this.#db.course.count({ where: { id: courseId, professors: { some: { id: professorId } } } });
-    return count > 0;
-  }
-
   async findTaughtCourseIds(professorId) {
     const rows = await this.#db.course.findMany({ where: { professors: { some: { id: professorId } } }, select: { id: true } });
     return rows.map((row) => row.id);
-  }
-
-  async findCourseProfessorIds(courseId) {
-    const course = await this.#db.course.findUnique({
-      where: { id: courseId },
-      select: { professors: { where: { isActive: true }, select: { id: true } } },
-    });
-    return course?.professors.map((p) => p.id) ?? [];
   }
 }

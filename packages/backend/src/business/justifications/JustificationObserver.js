@@ -8,9 +8,10 @@
 export class JustificationObserver {
   /**
    * @param {import('./Justification.js').Justification} justification the new PENDING justification
+   * @param {string[]} professorIds who decides it: the professors of the student's home group
    * @returns {Promise<void> | void}
    */
-  onSubmitted(justification) {
+  onSubmitted(justification, professorIds) {
     throw new Error('Not implemented');
   }
 

@@ -46,6 +46,7 @@ export const AuditAction = Object.freeze({
   SEMESTER_DELETED: 'admin.semester.delete',
 
   SESSION_CREATED: 'session.create',
+  SESSION_GROUPS_ADDED: 'session.groups.add',
   SESSION_CANCELLED: 'session.cancel',
   SESSION_EXTENDED: 'session.extend',
   TIMETABLE_SLOT_SAVED: 'session.timetable.save',

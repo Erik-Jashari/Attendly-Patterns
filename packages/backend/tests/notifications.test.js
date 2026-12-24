@@ -10,6 +10,7 @@ class FakeRepository {
     ['u3', { id: 'u3', email: 'u3@x.net', emailNotifications: true }],
   ]);
   enrolled = ['u1', 'u2'];
+  homeGroups = { u1: 'g1', u2: 'g2' }; // u3 has none
 
   async createMany(rows) {
     this.rows.push(...rows.map((r, i) => ({ id: `n${this.rows.length + i + 1}`, readAt: null, ...r })));
@@ -26,7 +27,9 @@ class FakeRepository {
   async findEmailRecipients(ids) { return ids.map((id) => this.users.get(id)).filter((u) => u?.emailNotifications); }
   async getEmailPreference(id) { return this.users.get(id).emailNotifications; }
   async setEmailPreference(id, enabled) { this.users.get(id).emailNotifications = enabled; }
-  async findEnrolledStudentIds() { return this.enrolled; }
+  async findEnrolledStudentIds(_courseId, groupIds) {
+    return this.enrolled.filter((id) => groupIds.length === 0 || groupIds.includes(this.homeGroups[id]));
+  }
 }
 
 function setup() {
@@ -78,16 +81,27 @@ test('the user can turn emails off', async () => {
   assert.equal(emails.length, 0);
 });
 
-test('session cancelled → every enrolled student, with date, time, room and reason', async () => {
+const CANCELLED = {
+  courseId: 'k1',
+  courseCode: 'DEV101',
+  date: new Date('2026-12-21T00:00:00Z'),
+  startTime: new Date(2026, 11, 21, 10, 0),
+  room: { name: 'A1' },
+  groups: [],
+  cancelReason: 'Profesori është i sëmurë',
+};
+
+test('a cancelled session with groups → only the students of those groups', async () => {
+  const { service, repository, emails } = setup();
+  repository.enrolled = ['u1', 'u2', 'u3'];
+  await service.onSessionCancelled({ ...CANCELLED, groups: [{ id: 'g1', name: 'G1a', direction: null }] });
+  assert.deepEqual(repository.rows.map((r) => r.userId), ['u1']);
+  assert.deepEqual(emails.map((e) => e.to), ['u1@x.net']);
+});
+
+test('a cancelled session without groups → every enrolled student, with date, time, room and reason', async () => {
   const { service, repository } = setup();
-  await service.onSessionCancelled({
-    courseId: 'k1',
-    courseCode: 'DEV101',
-    date: new Date('2026-12-21T00:00:00Z'),
-    startTime: new Date(2026, 11, 21, 10, 0),
-    room: { name: 'A1' },
-    cancelReason: 'Profesori është i sëmurë',
-  });
+  await service.onSessionCancelled(CANCELLED);
   assert.deepEqual(repository.rows.map((r) => r.userId), ['u1', 'u2']);
   assert.equal(repository.rows[0].type, 'SESSION_CANCELLED');
   assert.equal(repository.rows[0].title, 'DEV101: seanca u anulua');

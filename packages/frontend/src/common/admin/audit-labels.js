@@ -44,6 +44,7 @@ const ACTION_TEXT = {
   'admin.semester.delete': 'Fshiu një semestër',
 
   'session.create': 'Krijoi një seancë të veçantë',
+  'session.groups.add': 'Shtoi grupe në një seancë',
   'session.cancel': 'Anuloi një seancë',
   'session.extend': 'Zgjati një seancë',
   'session.timetable.save': 'Ruajti një orë në orar',

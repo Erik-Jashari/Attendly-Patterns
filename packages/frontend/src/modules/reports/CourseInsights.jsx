@@ -8,7 +8,7 @@ import ScanPairsTable from './ScanPairsTable.jsx';
 import TrendsChart from './TrendsChart.jsx';
 
 /**
- * The course's overview, over every closed session up to today: four headline numbers, then the
+ * The course's overview for the professor's groups, over every closed session up to today: four headline numbers, then the
  * weekly trend next to the students at risk. The weekday × hour heatmap and the students who always scan
  * together are collapsed at the end.
  * ReportsPage renders it with key={courseId}, so choosing another course starts it fresh.

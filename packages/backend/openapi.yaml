@@ -298,8 +298,9 @@ paths:
                 date: { type: string, format: date }
                 startTime: { type: string, example: '10:00' }
                 endTime: { type: string, example: '11:30' }
+                groupIds: { $ref: '#/components/schemas/LessonGroupIds' }
       responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
+        '201': { description: 'Created, or the groups were added to the same session that already exists', content: { application/json: { schema: { $ref: '#/components/schemas/ClassSession' } } } }
         '409': { $ref: '#/components/responses/Error' }
   /api/sessions/timetable:
     get:
@@ -313,7 +314,7 @@ paths:
       summary: Add a weekly slot (admin)
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableSlotInput' } } } }
       responses:
-        '201': { description: Created }
+        '201': { description: 'Created, or the groups were added to the same lesson that already exists' }
         '409': { $ref: '#/components/responses/Error' }
   /api/sessions/timetable/{slotId}:
     parameters: [{ name: slotId, in: path, required: true, schema: { type: string } }]
@@ -364,7 +365,7 @@ paths:
   /api/sessions/{id}/cancel:
     post:
       tags: [sessions]
-      summary: Cancel (the enrolled students are notified)
+      summary: Cancel (the students of its groups are notified; without groups, the whole course)
       parameters: [{ $ref: '#/components/parameters/id' }]
       requestBody:
         required: true
@@ -783,7 +784,11 @@ paths:
   /api/reports/courses/{id}:
     get:
       tags: [reports]
-      summary: Attendance report of a course (rate per student, LimitStatus OK / WARNING / OVER_LIMIT)
+      summary: Attendance report of the professor's groups in a course (rate per student, LimitStatus OK / WARNING / OVER_LIMIT)
+      description: >
+        `students` are those of the groups the professor teaches, sorted by group; `groups` has the percentage of
+        each group. `guests` are students of other groups who followed a lecture with this professor: they count in
+        no percentage. `visits` of a student says how many of the present and late ones were with another group.
       parameters:
         - { $ref: '#/components/parameters/id' }
         - { name: from, in: query, schema: { type: string, format: date } }
@@ -793,6 +798,7 @@ paths:
     get:
       tags: [reports]
       summary: Download the report (Strategy per format)
+      description: The xlsx file has a second sheet, "Sipas seancave", with one row per student per session.
       parameters:
         - { $ref: '#/components/parameters/id' }
         - { name: format, in: query, required: true, schema: { type: string, enum: [csv, pdf, xlsx] } }
@@ -806,13 +812,13 @@ paths:
   /api/reports/courses/{id}/trends:
     get:
       tags: [reports]
-      summary: Rate per week and the student × session heatmap
+      summary: Rate per week and the weekday × hour heatmap, for the professor's groups
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses: { '200': { description: Trends } }
   /api/reports/courses/{id}/at-risk:
     get:
       tags: [reports]
-      summary: Students near or over the absence limit
+      summary: Students of the professor's groups near or over the absence limit
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses: { '200': { description: Students } }
   /api/reports/courses/{id}/scan-pairs:
@@ -872,7 +878,7 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
     get:
       tags: [justifications]
-      summary: The professor's inbox
+      summary: The professor's inbox (students of their groups, and what they decided)
       parameters: [{ name: status, in: query, schema: { type: string, enum: [PENDING, DECIDED], default: PENDING } }]
       responses: { '200': { description: Justifications } }
   /api/justifications/mine:
@@ -899,7 +905,7 @@ paths:
   /api/justifications/{id}/document:
     get:
       tags: [justifications]
-      summary: The attached document (the student or the course's professor)
+      summary: The attached document (the student, or a professor of the student's group)
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses: { '200': { description: The file } }
 
@@ -1128,6 +1134,11 @@ components:
         startTime: { type: string, format: date-time }
         endTime: { type: string, format: date-time }
         status: { type: string, enum: [SCHEDULED, OPEN, CLOSED, CANCELLED] }
+        groups:
+          type: array
+          description: Empty = the whole course
+          items: { type: object, properties: { id: { type: string }, name: { type: string }, direction: { type: [string, 'null'] } } }
+        enrolledCount: { type: [integer, 'null'], description: Students the session is for (only in /api/sessions/mine) }
     AttendanceStatus:
       type: string
       enum: [PRESENT, LATE, ABSENT, EXCUSED, COVERED]
@@ -1142,6 +1153,11 @@ components:
         weekday: { type: integer, minimum: 1, maximum: 7, description: 1 = Monday }
         startTime: { type: string, example: '08:30' }
         endTime: { type: string, example: '10:00' }
+        groupIds: { $ref: '#/components/schemas/LessonGroupIds' }
+    LessonGroupIds:
+      type: array
+      items: { type: string }
+      description: Groups that take the course. Empty only for a course without groups (the whole course).
     LocationInput:
       type: object
       required: [name]

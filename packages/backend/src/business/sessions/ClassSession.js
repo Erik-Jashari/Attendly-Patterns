@@ -59,7 +59,8 @@ export class ClassSession {
    * @param {string | null} [data.cancelReason]
    * @param {string | null} [data.courseCode]
    * @param {string | null} [data.courseName]
-   * @param {number | null} [data.enrolledCount] students enrolled in the course (only in the professor's list)
+   * @param {number | null} [data.enrolledCount] how many students the session is for: those of its
+   *   groups, or of the whole course (only in the professor's list)
    * @param {import('./SecurityPolicyFactory.js').SecurityPolicy | null} [data.security] the settings the
    *   session was opened with; null before it opens
    * @param {Date | null} [data.secondCheckAt] when the surprise second check starts (or started)
@@ -150,7 +151,6 @@ export class ClassSession {
       cancelReason: row.cancelReason,
       courseCode: course?.code ?? null,
       courseName: course?.name ?? null,
-      enrolledCount: course?._count?.enrollments ?? null,
       security: row.security ? Object.freeze({ ...row.security }) : null,
       secondCheckAt: row.secondCheckAt ?? null,
     });

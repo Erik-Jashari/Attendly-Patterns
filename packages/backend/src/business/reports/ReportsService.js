@@ -13,6 +13,7 @@ import { ExportFile } from './ExportFile.js';
 import { IReportsService } from './IReportsService.js';
 import { LimitStatus } from './LimitStatus.js';
 import { PairDetector } from './PairDetector.js';
+import { ProfessorScope } from './ProfessorScope.js';
 import { StudentSummary } from './StudentSummary.js';
 
 /** The limit counts for the whole course, so records are read from the very beginning up to `to`. */
@@ -26,6 +27,7 @@ const RISK_ORDER = { [LimitStatus.OVER_LIMIT]: 0, [LimitStatus.WARNING]: 1 };
  * Applies the rules of the reports module (DDD 8.2, op-specs 9-2 to 9-4).
  * Only reads: attendance records come from IAttendanceService, sessions from ISessionsService,
  * courses and students from ReportsRepository. Nothing is stored; every report is computed on request.
+ * A professor's numbers cover the groups they teach in the course (ProfessorScope).
  */
 export class ReportsService extends IReportsService {
   #repository;
@@ -73,26 +75,40 @@ export class ReportsService extends IReportsService {
   }
 
   async generateReport(courseId, professorId, from, to) {
+    return (await this.#report(courseId, professorId, from, to)).report;
+  }
+
+  /** The report, with what its session list is made of. */
+  async #report(courseId, professorId, from, to) {
     if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
     if (!isValidDate(from) || !isValidDate(to)) throw new InvalidInputError('Periudha nuk është e vlefshme.');
     if (from > to) throw new InvalidInputError('Data "nga" nuk mund të jetë pas datës "deri".');
 
-    const course = await this.#checkTeacher(courseId, professorId);
-    const students = await this.#repository.findActiveStudents(courseId);
+    const { course, teaching, scope } = await this.#scopeOf(courseId, professorId);
 
-    // One call for all records up to `to`, then filtered in memory (DDD 11).
-    const records = await this.#attendance.getRecords(courseId, MIN_DATE, to);
-    const closed = await this.#closedRecords(records);
-    const inPeriod = closed.filter(({ session }) => session.date >= from && session.date <= to);
+    // All records up to `to`, then filtered in memory (DDD 11). Only the counted ones make the numbers; the
+    // others (e.g. a lecture followed twice) are still in the lists of who was where.
+    const [counted, everything] = await Promise.all([
+      this.#attendance.getRecords(courseId, MIN_DATE, to),
+      this.#attendance.getRecords(courseId, MIN_DATE, to, { all: true }),
+    ]);
+    const countedIds = new Set(counted.map(({ id }) => id));
+    const isInPeriod = ({ session }) => session.date >= from && session.date <= to;
+    const allClosed = await this.#closedRecords(everything);
+    const closed = allClosed.filter(({ record }) => countedIds.has(record.id));
+    const inPeriod = closed.filter(isInPeriod);
 
-    const summaries = students.map((student) => {
-      const mine = (list) => list.filter(({ record }) => record.studentId === student.id).map(({ record }) => record);
-      const periodRecords = mine(inPeriod);
-      const m = this.#calculator.unexcusedAbsences(mine(closed));
+    const summaries = scope.students.map((student) => {
+      const mine = (list) => list.filter(({ record }) => record.studentId === student.id);
+      const items = mine(inPeriod);
+      const periodRecords = items.map(({ record }) => record);
+      const m = this.#calculator.unexcusedAbsences(mine(closed).map(({ record }) => record));
       return new StudentSummary({
         studentId: student.id,
         studentNumber: student.studentNumber ?? '',
         fullName: `${student.firstName} ${student.lastName}`,
+        group: student.group ?? null,
+        visits: items.filter((item) => scope.wasThere(item) && scope.isVisit(item)).length,
         present: this.#calculator.countByStatus(periodRecords, AttendanceStatus.PRESENT),
         late: this.#calculator.countByStatus(periodRecords, AttendanceStatus.LATE),
         absent: this.#calculator.countByStatus(periodRecords, AttendanceStatus.ABSENT),
@@ -103,17 +119,108 @@ export class ReportsService extends IReportsService {
       });
     });
 
-    return new AttendanceReport({
+    const own = inPeriod.filter((item) => scope.isOwnRecord(item));
+    const rateOf = (items) => this.#calculator.attendanceRate(items.map(({ record }) => record));
+    const report = new AttendanceReport({
       courseId: course.id,
       courseCode: course.code,
       courseName: course.name,
       generatedAt: this.#now(),
       periodFrom: from,
       periodTo: to,
-      attendanceRate: this.#calculator.attendanceRate(inPeriod.map(({ record }) => record)),
+      attendanceRate: rateOf(own),
       studentsOverLimit: summaries.filter((s) => s.limitStatus === LimitStatus.OVER_LIMIT).length,
       students: summaries,
+      groups: scope.groups.map((group) => ({
+        ...group,
+        students: scope.students.filter((s) => s.group?.id === group.id).length,
+        attendanceRate: rateOf(own.filter(({ record }) => scope.groupIdOf(record) === group.id)),
+      })),
+      guests: await this.#guests(allClosed.filter((item) => isInPeriod(item) && scope.isGuest(item)), scope, teaching),
     });
+    return { report, scope, items: allClosed.filter(isInPeriod) };
+  }
+
+  /** One row per student of another group who came, with the lectures they followed here. */
+  async #guests(items, scope, teaching) {
+    if (items.length === 0) return [];
+    const { students, groups } = await this.#namesOf(items, scope);
+    const professors = await this.#professorNames(
+      [...groups.keys()].flatMap((groupId) => teaching.professorsOf(groupId)),
+    );
+    const guests = new Map();
+    for (const { record, session } of [...items].sort(byStart)) {
+      const groupId = scope.groupIdOf(record);
+      const guest = guests.get(record.studentId) ?? {
+        ...students.get(record.studentId),
+        group: groups.get(groupId) ?? null,
+        professors: teaching.professorsOf(groupId).map((id) => professors.get(id)),
+        visits: [],
+      };
+      guest.visits.push({ date: session.date, status: record.status });
+      guests.set(record.studentId, guest);
+    }
+    return [...guests.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, 'sq'));
+  }
+
+  /**
+   * The list of who was where: one row per student per session, for the own students in every session and for
+   * everybody in the sessions the professor conducted, so both professors have a visit. A rejected visit is left
+   * out: the student was not there and did not have to be.
+   */
+  async #sessionList(items, scope, course) {
+    const rows = items
+      .filter((item) => scope.isOwnRecord(item) || scope.isConducted(item))
+      .filter((item) => scope.wasThere(item) || !scope.isVisit(item));
+    const { students, groups } = await this.#namesOf(rows, scope);
+    const professors = await this.#professorNames(rows.map(({ session }) => session.professorId));
+
+    const followedWith = (item) => {
+      if (item.record.coveredWith) return item.record.coveredWith.groups;
+      if (!scope.wasThere(item)) return [];
+      if (scope.isVisit(item)) return item.session.groups.map(({ name }) => name);
+      const own = item.session.groups?.find(({ id }) => id === scope.groupIdOf(item.record));
+      return own ? [own.name] : []; // a session of the whole course is not followed with a group
+    };
+    const compare = (a, b) => (a ?? '').localeCompare(b ?? '', 'sq', { numeric: true });
+    return rows
+      .map((item) => ({
+        date: item.session.date,
+        startTime: item.session.startTime,
+        course: `${course.code} ${course.name}`,
+        ...students.get(item.record.studentId),
+        group: groups.get(scope.groupIdOf(item.record))?.name ?? null,
+        followedWith: followedWith(item).join(', '),
+        professor: professors.get(item.session.professorId) ?? '',
+        status: item.record.status,
+      }))
+      .sort((a, b) => byStart({ session: a }, { session: b }) || compare(a.group, b.group) || compare(a.fullName, b.fullName));
+  }
+
+  /** The students (also those no longer enrolled) and the groups of the records, by id. */
+  async #namesOf(items, scope) {
+    const unique = (ids) => [...new Set(ids.filter(Boolean))];
+    const [students, groups] = await Promise.all([
+      this.#repository.findStudents(unique(items.map(({ record }) => record.studentId))),
+      this.#repository.findGroups(unique(items.map(({ record }) => scope.groupIdOf(record)))),
+    ]);
+    return {
+      students: new Map(
+        students.map((s) => [
+          s.id,
+          { studentId: s.id, studentNumber: s.studentNumber ?? '', fullName: `${s.firstName} ${s.lastName}` },
+        ]),
+      ),
+      groups: new Map(groups.map((group) => [group.id, group])),
+    };
+  }
+
+  /** @returns {Promise<Map<string, string>>} professor id → name with the title */
+  async #professorNames(ids) {
+    const professors = await this.#repository.findProfessors([...new Set(ids.filter(Boolean))]);
+    return new Map(
+      professors.map(({ id, title, firstName, lastName }) => [id, [title, firstName, lastName].filter(Boolean).join(' ')]),
+    );
   }
 
   async exportReport(courseId, professorId, from, to, format) {
@@ -122,8 +229,10 @@ export class ReportsService extends IReportsService {
       const known = [...this.#exporters.keys()].join(', ') || 'asnjë';
       throw new InvalidInputError(`Formati "${format}" nuk mbështetet (të lejuara: ${known}).`);
     }
-    const report = await this.generateReport(courseId, professorId, from, to);
-    const file = await exporter.export(report); // an exporter may be async (PDF)
+    const { report, scope, items } = await this.#report(courseId, professorId, from, to);
+    const course = { code: report.courseCode, name: report.courseName };
+    const sessionList = await this.#sessionList(items, scope, course);
+    const file = await exporter.export(report.with({ sessionList })); // an exporter may be async (PDF)
     return new ExportFile({
       fileName: `raporti_${report.courseCode}_${isoDay(from)}_${isoDay(to)}.${exporter.format()}`,
       mimeType: file.mimeType,
@@ -179,17 +288,22 @@ export class ReportsService extends IReportsService {
 
   async getCourseTrends(courseId, professorId) {
     if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
-    const course = await this.#checkTeacher(courseId, professorId);
+    const { course, scope } = await this.#scopeOf(courseId, professorId);
     const now = this.#now();
-    const closed = await this.#closedRecords(await this.#attendance.getRecords(courseId, MIN_DATE, now));
+    const closed = (await this.#closedRecords(await this.#attendance.getRecords(courseId, MIN_DATE, now))).filter(
+      (item) => scope.isOwnRecord(item),
+    );
 
-    /** Groups the records by a key and computes, for each group, the counts and the rate. */
-    const group = (keyOf) => {
+    /**
+     * Groups the records by a key and computes, for each group, the counts and the rate. A visit to another
+     * professor counts as attended, but their session is not one of this professor's.
+     */
+    const group = (items, keyOf) => {
       const groups = new Map();
-      for (const item of closed) {
+      for (const item of items) {
         const key = keyOf(item.session);
         const entry = groups.get(key) ?? { sessions: new Set(), records: [] };
-        entry.sessions.add(item.session.id);
+        if (scope.isOwnSession(item)) entry.sessions.add(item.session.id);
         entry.records.push(item.record);
         groups.set(key, entry);
       }
@@ -201,7 +315,7 @@ export class ReportsService extends IReportsService {
       }));
     };
 
-    const weeks = group((session) => isoDay(mondayOf(session.date)))
+    const weeks = group(closed, (session) => isoDay(mondayOf(session.date)))
       .sort((a, b) => a.key.localeCompare(b.key))
       .map(({ key, sessions, records, attendanceRate }) => ({
         weekStart: key,
@@ -214,7 +328,8 @@ export class ReportsService extends IReportsService {
       }));
 
     // session.date is a calendar day (stored as UTC midnight); startTime is a moment, read in server time.
-    const heatmap = group((session) => `${weekdayOf(session.date)}-${session.startTime.getHours()}`)
+    const inOwnSessions = closed.filter((item) => scope.isOwnSession(item));
+    const heatmap = group(inOwnSessions, (session) => `${weekdayOf(session.date)}-${session.startTime.getHours()}`)
       .map(({ key, sessions, attendanceRate }) => {
         const [weekday, hour] = key.split('-').map(Number);
         return { weekday, hour, sessions, attendanceRate };
@@ -234,8 +349,8 @@ export class ReportsService extends IReportsService {
 
   async getAtRiskStudents(courseId, professorId) {
     if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
-    const course = await this.#checkTeacher(courseId, professorId);
-    const students = await this.#standings(course, await this.#repository.findActiveStudents(courseId));
+    const { course, scope } = await this.#scopeOf(courseId, professorId);
+    const students = await this.#standings(course, scope.students);
     return {
       courseId: course.id,
       maxAbsences: course.maxAbsences,
@@ -252,9 +367,9 @@ export class ReportsService extends IReportsService {
 
   async getScanPairs(courseId, professorId) {
     if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
-    const course = await this.#checkTeacher(courseId, professorId);
+    const { course, scope } = await this.#scopeOf(courseId, professorId);
     const students = new Map(
-      (await this.#repository.findActiveStudents(courseId)).map((s) => [
+      scope.students.map((s) => [
         s.id,
         { studentId: s.id, studentNumber: s.studentNumber ?? '', fullName: `${s.firstName} ${s.lastName}` },
       ]),
@@ -283,7 +398,10 @@ export class ReportsService extends IReportsService {
     if (!course) throw new NotFoundError('Lënda nuk u gjet.');
     const wanted = new Set(studentIds);
     const students = (await this.#repository.findActiveStudents(courseId)).filter((s) => wanted.has(s.id));
-    return { course, students: await this.#standings(course, students) };
+    const teaching = await this.#sessions.getTeaching(courseId);
+    const professorIds = new Map(students.map((s) => [s.id, teaching.professorsOf(s.group?.id)]));
+    const standings = await this.#standings(course, students);
+    return { course, students: standings.map((s) => ({ ...s, professorIds: professorIds.get(s.studentId) })) };
   }
 
   async getUniversityOverview() {
@@ -336,6 +454,7 @@ export class ReportsService extends IReportsService {
         studentId: student.id,
         studentNumber: student.studentNumber ?? '',
         fullName: `${student.firstName} ${student.lastName}`,
+        group: student.group ?? null,
         unexcusedAbsences: m,
         maxAbsences: course.maxAbsences,
         remaining: course.maxAbsences - m,
@@ -344,14 +463,21 @@ export class ReportsService extends IReportsService {
     });
   }
 
-  /** NotFoundError if the course does not exist, ForbiddenError if the professor does not teach it. */
-  async #checkTeacher(courseId, professorId) {
+  /**
+   * The course, who teaches its groups, and which students and records are this professor's.
+   * NotFoundError if the course does not exist, ForbiddenError if the professor does not teach it.
+   */
+  async #scopeOf(courseId, professorId) {
     const course = await this.#repository.findCourse(courseId);
     if (!course) throw new NotFoundError('Lënda nuk u gjet.');
     if (!(await this.#repository.teachesCourse(professorId, courseId))) {
       throw new ForbiddenError('Nuk e jepni këtë lëndë.');
     }
-    return course;
+    const [teaching, students] = await Promise.all([
+      this.#sessions.getTeaching(courseId),
+      this.#repository.findActiveStudents(courseId),
+    ]);
+    return { course, teaching, scope: new ProfessorScope({ professorId, teaching, students }) };
   }
 
   /**
@@ -366,6 +492,10 @@ export class ReportsService extends IReportsService {
       .map((record) => ({ record, session: byId.get(record.sessionId) }))
       .filter(({ session }) => session?.status === SessionStatus.CLOSED);
   }
+}
+
+function byStart(a, b) {
+  return a.session.startTime - b.session.startTime;
 }
 
 function isValidDate(d) {

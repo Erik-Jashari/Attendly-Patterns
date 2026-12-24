@@ -2,7 +2,7 @@
 
 /**
  * «interface» Observer (design pattern): implemented by anyone who wants to know when a
- * session is cancelled, e.g. notifications, which tell the enrolled students not to come.
+ * session is cancelled, e.g. notifications, which tell the session's students not to come.
  * Register it with ISessionsService.addSessionCancelledListener() in app.js.
  */
 export class SessionCancelledListener {

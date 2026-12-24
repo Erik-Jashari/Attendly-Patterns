@@ -5,6 +5,7 @@ import { Justification } from '../src/business/justifications/Justification.js';
 import { JustificationDocument } from '../src/business/justifications/JustificationDocument.js';
 import { JustificationsService } from '../src/business/justifications/JustificationsService.js';
 import { NotificationObserver } from '../src/business/justifications/NotificationObserver.js';
+import { CourseTeaching } from '../src/business/sessions/CourseTeaching.js';
 
 // The absence: session on 10.12.2026 (a @db.Date value is UTC midnight), deadline 7 days.
 const SESSION_DATE = new Date('2026-12-10T00:00:00Z');
@@ -22,6 +23,7 @@ class FakeRepository {
   rows = [];
   courses = new Map([['k1', { id: 'k1', code: 'DEV101', name: 'Lënda', justificationDeadlineDays: 7 }]]);
   teachers = new Map([['k1', ['p1']]]);
+  homeGroup = null; // of every student who submits
 
   async create(data) {
     if (this.rows.some((r) => r.recordId === data.recordId)) return null;
@@ -32,7 +34,7 @@ class FakeRepository {
       reviewedAt: null,
       reviewerId: null,
       reviewComment: null,
-      student: { firstName: 'Arta', lastName: 'K', studentNumber: '1' },
+      student: { firstName: 'Arta', lastName: 'K', studentNumber: '1', homeGroup: this.homeGroup },
       course: { code: 'DEV101', name: 'Lënda' },
       ...data,
     };
@@ -42,8 +44,9 @@ class FakeRepository {
   async findById(id) { return this.rows.find((r) => r.id === id) ?? null; }
   async findDocument(id) { return this.rows.find((r) => r.id === id) ?? null; }
   async findByStudent(studentId) { return this.rows.filter((r) => r.studentId === studentId); }
-  async findForCourses(courseIds, statuses) {
-    return this.rows.filter((r) => courseIds.includes(r.courseId) && statuses.includes(r.status));
+  async findForProfessor(professorId, courses, statuses) {
+    const sees = (row) => courses.some(({ courseId, notGroupIds }) => row.courseId === courseId && !notGroupIds.includes(row.student.homeGroup?.id));
+    return this.rows.filter((r) => statuses.includes(r.status) && (r.reviewerId === professorId || sees(r)));
   }
   async decideIf(id, from, data) {
     const row = this.rows.find((r) => r.id === id && r.status === from);
@@ -52,11 +55,9 @@ class FakeRepository {
   }
   async findCourse(id) { return this.courses.get(id); }
   async findCourses(ids) { return ids.map((id) => this.courses.get(id)); }
-  async teachesCourse(professorId, courseId) { return (this.teachers.get(courseId) ?? []).includes(professorId); }
   async findTaughtCourseIds(professorId) {
     return [...this.teachers].filter(([, ids]) => ids.includes(professorId)).map(([id]) => id);
   }
-  async findCourseProfessorIds(courseId) { return this.teachers.get(courseId) ?? []; }
 }
 
 class FakeAttendance {
@@ -84,12 +85,16 @@ class RecordingObserver {
   onDecided(j) { this.events.push(['decided', j.status]); }
 }
 
-function setup({ now = localDay(12) } = {}) {
+/** @param lessons the weekly lessons of the course; none = every professor of the course decides */
+function setup({ now = localDay(12), lessons = [] } = {}) {
   const repository = new FakeRepository();
   const attendance = new FakeAttendance();
   const sessions = {
     async getSession(id) {
       return { id, courseId: 'k1', date: SESSION_DATE, startTime: new Date(2026, 11, 10, 10, 0) };
+    },
+    async getTeaching(courseId) {
+      return new CourseTeaching({ professorIds: repository.teachers.get(courseId), lessons, sessions: [] });
     },
   };
   const audit = { entries: [], async record(e) { this.entries.push(e); } };
@@ -295,13 +300,59 @@ describe('lists and documents', () => {
   });
 });
 
+// ---------- two professors of one course ----------
+
+describe('the professor of the home group', () => {
+  const OTHER = { id: 'p2', role: 'PROFESSOR' };
+  const lessons = [{ professorId: 'p1', groupIds: ['g1', 'g2'] }, { professorId: 'p2', groupIds: ['g6'] }];
+  /** p1 teaches g1 and g2, p2 teaches g6; the student is in `homeGroup`. */
+  async function submitted(homeGroup) {
+    const all = setup({ lessons });
+    all.repository.teachers.set('k1', ['p1', 'p2']);
+    all.repository.homeGroup = homeGroup;
+    const told = [];
+    all.service.addObserver({ onSubmitted: (_j, professorIds) => told.push(...professorIds), onDecided() {} });
+    const j = await submit(all.service, 'r1', { name: 'raport.pdf', data: PDF });
+    return { ...all, j, told };
+  }
+  const inbox = async (service, professorId, filter) => (await service.getForProfessor(professorId, filter)).length;
+
+  test('only this professor is told, sees it, opens the document and decides', async () => {
+    const { service, j, told } = await submitted({ id: 'g1', name: 'G1a' });
+    assert.deepEqual(told, ['p1']);
+    assert.deepEqual([await inbox(service, 'p1'), await inbox(service, 'p2')], [1, 0]);
+    await assert.rejects(service.getDocument(j.id, OTHER), { name: 'ForbiddenError' });
+    await assert.rejects(service.approve(j.id, OTHER), { name: 'ForbiddenError' });
+    await assert.rejects(service.reject(j.id, OTHER, 'Jo e vlefshme'), { name: 'ForbiddenError' });
+    assert.equal((await service.getDocument(j.id, PROFESSOR)).name, 'raport.pdf');
+    assert.equal((await service.approve(j.id, PROFESSOR)).status, 'APPROVED');
+  });
+
+  test('a student without a group, or in a group nobody teaches here, goes to every professor of the course', async () => {
+    for (const homeGroup of [null, { id: 'g9', name: 'G9' }]) {
+      const { service, told } = await submitted(homeGroup);
+      assert.deepEqual(told, ['p1', 'p2']);
+      assert.deepEqual([await inbox(service, 'p1'), await inbox(service, 'p2')], [1, 1]);
+    }
+  });
+
+  test('a decision stays in the list of who made it, also after the student changes group', async () => {
+    const { service, repository, j } = await submitted({ id: 'g1', name: 'G1a' });
+    await service.approve(j.id, PROFESSOR);
+    repository.rows[0].student.homeGroup = { id: 'g6', name: 'G6a' };
+    const decided = { status: 'DECIDED' };
+    assert.deepEqual([await inbox(service, 'p1', decided), await inbox(service, 'p2', decided)], [1, 1]);
+    assert.equal((await service.getDocument(j.id, PROFESSOR)).name, 'raport.pdf');
+  });
+});
+
 // ---------- NotificationObserver ----------
 
 describe('NotificationObserver', () => {
-  test('submitted → the course professors; decided → the student, with the comment', async () => {
+  test('submitted → the professors who decide it; decided → the student, with the comment', async () => {
     const sent = [];
     const notifications = { async notify(userIds, message) { sent.push({ userIds, ...message }); } };
-    const observer = new NotificationObserver(notifications, new FakeRepository());
+    const observer = new NotificationObserver(notifications);
     const { service } = setup();
     service.addObserver(observer);
     const j = await submit(service);

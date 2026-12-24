@@ -16,7 +16,7 @@ This file is updated after each phase of the work.
 | 6 | Reports: Excel export, trends, at-risk students | ✅ Done |
 | 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
 | 8 | Sessions: security levels, faster codes, floating QR, second check | ✅ Done |
-| 9 | Locations, departments and groups | 🔨 Step 1 (shared base) done; groups (Part A) and timetable and reports (Part B) next |
+| 9 | Locations, departments and groups | 🔨 Step 1 (shared base), groups (Part A) and timetable and reports (Part B) done; the list per session in PDF and CSV is open |
 
 ---
 
@@ -224,10 +224,10 @@ In v1 the justifications module existed only in the design: an absence could nev
 - Class: `JustificationDocument`.
 
 ### The professor decides
-- New professor page **"Arsyetimet"**, with the justifications of **the courses they teach only**, in two lists: *Në pritje* (waiting) and *Të vendosura* (decided).
+- New professor page **"Arsyetimet"**, with the justifications of **the students of their groups only** (see Phase 9, Part B), in two lists: *Në pritje* (waiting) and *Të vendosura* (decided).
 - **Approve** (optional comment): the absence becomes **EXCUSED** through the attendance module, so the reports count it as excused.
 - **Reject**: a comment is required, and the student sees it.
-- The document opens only for **the student who sent it and the professors of the course**.
+- The document opens only for **the student who sent it and the professor of their group**.
 - Both decisions go to the audit log.
 - If the professor changed the absence by hand in the meantime, approving is refused with a clear message. If excusing fails for any reason, the justification goes back to waiting, so the two never disagree.
 
@@ -240,7 +240,7 @@ In v1 the justifications module existed only in the design: an absence could nev
 ### Notifications (new shared area)
 - A **bell** in the header with the number of unread notifications, the latest notifications, and "mark all as read". Clicking a notification opens its page.
 - Who is told what:
-  - a new justification → the course's professors;
+  - a new justification → the professor of the student's group;
   - a decision → the student, with the professor's comment;
   - a cancelled session → every enrolled student, with the date, time, room and reason.
 - The same text also goes **by email**. Each user can turn emails off in the bell.
@@ -287,7 +287,7 @@ At the top of the reports page, for the chosen course, over every closed session
 ### Early warnings about the absence limit
 - After **every new absence** (a session closes and the missing students become ABSENT, or the professor marks someone ABSENT by hand), the student's standing is checked:
   - **near the limit** (WARNING): the student is told how many absences are left, or that one more puts them over;
-  - **over the limit**: the student is told; **the first time** they cross it, the course's professors are told too;
+  - **over the limit**: the student is told; **the first time** they cross it, the professor of their group is told too;
   - otherwise nothing is sent.
 - The warning arrives in the bell (and by email, if the student wants it) and opens "Prezenca ime". The numbers come from the reports module, so the warning always agrees with the reports.
 - **Observer:** the attendance module now announces new absences through the `AbsencesRecordedListener` interface and knows nothing about reports. `AbsenceLimitWarner` (reports) implements it and is registered in `app.js`. A failing listener is logged and never undoes the absences.
@@ -483,10 +483,41 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 - **The professor's live list** has one section per group with its count, and "Grupe të tjera" at the end: home group, direction, location and the professor who usually teaches them the course (the one with the most sessions for that group).
 - **After scanning** with another group, the student reads that the lecture counts, and with which group. "Prezenca ime" shows with which group, professor and date a missed session was followed (a small addition in the reports module).
 
-### For Part B
-- For the list with one row per student per session use `getRecords(..., { all: true })`; the default leaves out visits that do not count.
-- A visit is a record whose `homeGroupId` is not among the session's `groups`. `COVERED` records have `coveredWith` `{ groups, professor, date }`.
-- The live counter gets every marked student, also from other groups, so it can pass the size of the session's groups.
+### Part B, piece 1: lessons for groups
+- **The lesson form** in "Orari" goes from the top and each choice filters the next: location → room → department → year → direction → groups → course → professor → day and time. The one-off session uses the same form.
+- **Only courses that all chosen groups share** can be picked. A lesson may have groups of several directions: the direction only filters the list, and the chosen groups stay. Changing the location starts the groups again.
+- **A course that is assigned to groups needs at least one group.** Without groups the form offers only courses that have none (like DEV101), and the lesson is for the whole course as before.
+- **The same course, professor, room, day and time is one lesson with one QR code.** Entering it again for another group adds the group to it, and to its sessions that are already generated.
+- **Clashes:** besides the room and the professor, a group cannot be in two lessons at once. One-off sessions are now checked too, against the sessions of that day (before, they were not checked at all).
+- The timetable and the list of sessions show the groups.
+- Classes: `LessonClashRules` holds these rules for weekly lessons and one-off sessions, without the database; `SessionsService`, `SessionsRepository`, `LessonFields`, `AdminTimetablePage`. No new pattern.
+
+### Part B, piece 2: the counter and the cancellation notice
+- **The "12 / 40" counter** (projector and floating window) and the number of students on each session card are for the session's groups. A session without groups still counts the whole course.
+- **Students of other groups** are counted next to it ("+ 2 nga grupe të tjera"), so the counter can no longer pass its total because of visitors.
+- **Cancelling a session** tells only the students of its groups, in the app and by email.
+- The professor's page shows the groups of each session.
+- Classes: `SessionsService`, `SessionsRepository` (`countStudents`), `NotificationService`, `NotificationsRepository`, `ProfessorSessionPage`, and `onCountChange(own, guests)` of `LiveAttendanceList` (a small change in the attendance module). No new pattern.
+
+### Part B, piece 3: reports per group
+- **Whose student is it?** The professor who has a weekly lesson with the student's home group in that course. A group without a weekly lesson belongs to whoever conducted most of its sessions, so one session taken over by a colleague changes nothing. A student without a group, or in a group nobody teaches in the course, belongs to every professor of it, and a course without groups works as before.
+- **A professor's report covers their own groups**: the students sorted by group, with group and direction columns, and the percentage of each group. The headline numbers, the trend, the heatmap, the students at risk and the pairs follow the same rule.
+- **Both professors see a visit.** In the report of the student's own professor it counts as attended ("Me grup tjetër" says how many were). In the other professor's report the student is listed under **"Nga grupe të tjera"**, with group, professor and date, and **changes no percentage**.
+- An old record stays with the group the student had then: when a student changes group, the row moves to the new professor and the old group's percentage stays.
+- PDF and CSV have the new columns too; the PDF is now landscape.
+- Classes: `CourseTeaching` (sessions module) is the only place that decides who teaches which group, offered by `ISessionsService.getTeaching()`; `ProfessorScope` (reports) decides which students, records and guests one report covers; `ReportsService`, `AttendanceReport`, `StudentSummary`, `ReportsRepository`, `CourseReportPanel`. No new pattern.
+
+### Part B, piece 4: one row per student per session
+- The Excel file has a second sheet, **"Sipas seancave"**: date, time, course, student, home group, the group they followed it with, professor and status, with filters and real dates.
+- It has the professor's own students in every session, and everybody who was in the sessions the professor conducted. A visit is therefore in both professors' files. A rejected visit is in neither: the student was not there and did not have to be.
+- **Only in Excel for now:** in a PDF the list would be dozens of pages, and a CSV file holds one table.
+- Classes: `XlsxReportExporter` and `ReportsService`. No new pattern.
+
+### Part B, piece 5: warnings and justifications go to one professor
+- When a student goes over the limit, and when a student sends a justification, only the professor of their home group is told, not every professor of the course.
+- **The same professor decides.** Another professor of the course no longer sees the justification, cannot open the document (often medical) and cannot approve or reject it. A decision stays in the list of the professor who made it, also if the student changes group later.
+- The inbox shows the student's group.
+- Classes: `AbsenceLimitWarner`, `JustificationsService`, `JustificationObserver` (it now gets the professors who decide), `NotificationObserver`, `JustificationsRepository`. No new pattern.
 
 ### Step 1: ready in the database, used by the next parts
 - Departments, years, directions and groups; groups on courses, lessons and sessions; the student's home group. A group may have no direction even when its year has some (GFE).
@@ -579,6 +610,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Name check and exit scan: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `POST /api/attendance/sessions/:id/spot-check` and `POST /api/attendance/records/:id/spot-check`; an exit scan answers with `checkOut: true` and `leftAt`.
    - Locations and groups: run `npm run db:migrate` and `npm run db:generate`. New admin endpoints `/api/admin/locations` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`); a room takes `locationId` instead of `building` and GPS fields; a session has `location` and `groups`, and its `room` is only `{ id, name }`.
    - Part A: new admin endpoints `/api/admin/departments`, `/years`, `/directions` and `/groups` (`POST`, `PUT /:id`, `DELETE /:id`; `GET` for departments and groups). Courses take `groupIds` and `withExercises`, users `homeGroupId` and `departmentId`.
+   - Part B: `POST /api/sessions`, and `POST` and `PUT /api/sessions/timetable`, take `groupIds`. When the same lesson exists, `POST` answers with that one after adding the groups. `GET /api/reports/courses/:id` has only the professor's own groups in `students` (each with `group` and `visits`), and new `groups` and `guests`; `GET /api/justifications` has only the students of the professor's groups, with `student.homeGroup`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
 
@@ -599,8 +631,13 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for locations whose GPS position is set (Peja and Prizren have none yet). It covers the whole campus, so **a student elsewhere on the campus passes it**; the other checks have to catch that. Phone GPS indoors is often off by 20–50 m, so the radius must be realistic.
+- The notice of a cancelled session goes to the students of its groups. Somebody without a home group who was enrolled by hand (repeating the course), or who planned to visit, gets none.
+- A one-off session is compared with the sessions that exist on that day, not with timetable lessons that are not generated yet. A new weekly lesson is compared with the timetable, not with one-off sessions.
+- A group added to one generated session as a one-off is lost when its weekly lesson is changed later, because the future sessions are generated again.
 - A student who changes group in the middle of a week keeps an absence from the old group: a scan with the new one is their own session, not a visit.
-- Until Part B, the attendance percentages in the reports count a visit in the course of both groups together, not per group.
+- When a weekly lesson moves to another professor in the middle of the semester, the group's whole report and its waiting justifications move with it; the previous professor no longer sees them.
+- A professor who only stands in for a colleague has the students of that session in the "Sipas seancave" sheet, but not in the report: they belong to the colleague.
+- The live list names a visitor's usual professor by counting sessions, not by the weekly lesson, so after a change of professor it can differ from the reports for a while.
 - A passkey proves **who unlocked the phone, not where they are**, and anyone who knows the phone's PIN can pass. Passkeys can also sync between a person's own devices.
 - Passkeys belong to the site's address: changing it makes them all useless. They need HTTPS with a real name or localhost, so they do not work over `npm run dev:phone` (an IP address).
 - A student who deletes the passkey from the phone needs "Rivendos pajisjen".

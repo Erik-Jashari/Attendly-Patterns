@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PairDetector } from '../src/business/reports/PairDetector.js';
 import { ReportsService } from '../src/business/reports/ReportsService.js';
+import { CourseTeaching } from '../src/business/sessions/CourseTeaching.js';
 
 const START = new Date('2026-12-01T09:00:00Z').getTime();
 const detector = new PairDetector();
@@ -84,7 +85,10 @@ function setupReports({ change = () => {} } = {}) {
       async findActiveStudents() { return students; },
     },
     attendance: { async getRecords() { return records; } },
-    sessions: { async getSession(id) { return sessions.get(id); } },
+    sessions: {
+      async getSession(id) { return sessions.get(id); },
+      async getTeaching() { return new CourseTeaching({ professorIds: ['p1'], lessons: [], sessions: [] }); },
+    },
   });
 }
 

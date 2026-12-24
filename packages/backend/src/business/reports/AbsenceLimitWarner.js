@@ -10,42 +10,33 @@ import { LimitStatus } from './LimitStatus.js';
  * Rules, checked after every new ABSENT record:
  *  - WARNING:    the student is told how many absences are left before the limit.
  *  - OVER_LIMIT: the student is told they are over the limit; the moment they first cross it
- *                (m = maxAbsences + 1), the course's professors are told as well.
+ *                (m = maxAbsences + 1), the professor of their home group is told as well.
  *  - OK:         nothing.
  * The numbers come from IReportsService, so the warning always agrees with the reports.
  */
 export class AbsenceLimitWarner extends AbsencesRecordedListener {
   #reports;
-  #repository;
   #notifications;
 
   /**
    * @param {object} deps
    * @param {import('./IReportsService.js').IReportsService} deps.reports
-   * @param {{ findCourseProfessorIds(courseId: string): Promise<string[]> }} deps.repository ReportsRepository
    * @param {{ notify(userIds: string[], message: object): Promise<number> }} deps.notifications NotificationService
    */
-  constructor({ reports, repository, notifications }) {
+  constructor({ reports, notifications }) {
     super();
     this.#reports = reports;
-    this.#repository = repository;
     this.#notifications = notifications;
   }
 
   async onAbsencesRecorded({ courseId, studentIds }) {
     const { course, students } = await this.#reports.getLimitStandings(courseId, studentIds);
-    const crossed = [];
     for (const student of students) {
       if (student.limitStatus === LimitStatus.OK) continue;
       await this.#notifications.notify([student.studentId], this.studentMessage(course, student));
       if (student.limitStatus === LimitStatus.OVER_LIMIT && student.unexcusedAbsences === course.maxAbsences + 1) {
-        crossed.push(student);
+        await this.#notifications.notify(student.professorIds, this.professorMessage(course, student));
       }
-    }
-    if (crossed.length === 0) return;
-    const professorIds = await this.#repository.findCourseProfessorIds(courseId);
-    for (const student of crossed) {
-      await this.#notifications.notify(professorIds, this.professorMessage(course, student));
     }
   }
 
@@ -73,9 +64,10 @@ export class AbsenceLimitWarner extends AbsencesRecordedListener {
     };
   }
 
-  /** Told to the course's professors once, when a student first goes over the limit. */
-  professorMessage(course, { fullName, studentNumber, unexcusedAbsences }) {
-    const who = studentNumber ? `${fullName} (${studentNumber})` : fullName;
+  /** Told to the professor of the student's group once, when a student first goes over the limit. */
+  professorMessage(course, { fullName, studentNumber, group, unexcusedAbsences }) {
+    const details = [studentNumber, group?.name].filter(Boolean).join(', ');
+    const who = details ? `${fullName} (${details})` : fullName;
     return {
       type: NotificationType.ABSENCE_LIMIT,
       title: 'Student mbi limitin e mungesave',

@@ -7,6 +7,8 @@ export class StudentSummary {
    * @param {string} data.studentId
    * @param {string} data.studentNumber
    * @param {string} data.fullName
+   * @param {import('./AttendanceReport.js').ReportGroup | null} [data.group] the home group
+   * @param {number} [data.visits] how many of the present and late ones were with another group
    * @param {number} data.present PRESENT records in the period
    * @param {number} data.late LATE records in the period
    * @param {number} data.absent ABSENT records in the period
@@ -19,6 +21,8 @@ export class StudentSummary {
     studentId,
     studentNumber,
     fullName,
+    group = null,
+    visits = 0,
     present,
     late,
     absent,
@@ -30,6 +34,8 @@ export class StudentSummary {
     this.studentId = studentId;
     this.studentNumber = studentNumber;
     this.fullName = fullName;
+    this.group = group;
+    this.visits = visits;
     this.present = present;
     this.late = late;
     this.absent = absent;

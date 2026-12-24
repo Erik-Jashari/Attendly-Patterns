@@ -23,6 +23,7 @@ import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
 import { UserVerificationRule } from '../src/business/attendance/UserVerificationRule.js';
 import { HeadcountService } from '../src/business/reports/HeadcountService.js';
 import { JustificationsService } from '../src/business/justifications/JustificationsService.js';
+import { CourseTeaching } from '../src/business/sessions/CourseTeaching.js';
 import { QrTokenFactory } from '../src/business/sessions/QrTokenFactory.js';
 import { SessionsService } from '../src/business/sessions/SessionsService.js';
 
@@ -344,7 +345,6 @@ test('attack 14, a forged medical document: it changes nothing until a professor
       },
       async findById() { return rows[0]; },
       async findCourse() { return { id: 'k1', code: 'DEV101', name: 'Lënda', justificationDeadlineDays: 7 }; },
-      async teachesCourse(professorId) { return professorId === 'p1'; },
       async decideIf(_id, from, data) {
         if (rows[0].status !== from) return false;
         Object.assign(rows[0], data);
@@ -352,7 +352,10 @@ test('attack 14, a forged medical document: it changes nothing until a professor
       },
     },
     attendance: { async getRecord() { return absence; }, async markExcused() { absence.status = 'EXCUSED'; } },
-    sessions: { async getSession() { return { id: 'c1', courseId: 'k1', date: new Date('2026-12-10'), startTime: START }; } },
+    sessions: {
+      async getSession() { return { id: 'c1', courseId: 'k1', date: new Date('2026-12-10'), startTime: START }; },
+      async getTeaching() { return new CourseTeaching({ professorIds: ['p1'], lessons: [], sessions: [] }); },
+    },
     now: () => new Date(START.getTime() + DAY_MS),
   });
   const forged = { name: 'raport.pdf', data: Buffer.from('%PDF-1.7 forged') };

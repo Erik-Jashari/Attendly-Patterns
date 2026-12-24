@@ -8,8 +8,11 @@ const BOM = '﻿';
 const HEADER = [
   'Nr. i studentit',
   'Emri',
+  'Grupi',
+  'Drejtimi',
   'Prezent',
   'Vonë',
+  'Prej tyre me grup tjetër',
   'Mungesa',
   'Arsyetuar',
   'Përqindja (%)',
@@ -27,8 +30,11 @@ export class CsvReportExporter extends ReportExporter {
     const rows = report.students.map((s) => [
       s.studentNumber,
       s.fullName,
+      s.group?.name ?? '',
+      s.group?.direction ?? '',
       s.present,
       s.late,
+      s.visits,
       s.absent,
       s.excused,
       s.attendanceRate ?? '',

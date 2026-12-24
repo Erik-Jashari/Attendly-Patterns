@@ -165,6 +165,7 @@ test('interfaces: every operation throws Not implemented', () => {
     'confirmSecondCheck',
     'getCourseSecurities',
     'saveCourseSecurity',
+    'getTeaching',
   ];
   const service = new ISessionsService();
   for (const op of operations) assert.throws(() => service[op](), /Not implemented/);
@@ -173,6 +174,9 @@ test('interfaces: every operation throws Not implemented', () => {
 });
 
 // ---------- SessionsService ----------
+
+/** Group ids as the records have them; the name of 'g1' is 'G1'. */
+const asGroups = (ids = []) => ids.map((id) => ({ group: { id, name: id.toUpperCase() } }));
 
 /** In-memory SessionsRepository: same methods, returns plain records like Prisma. */
 class FakeSessionsRepository {
@@ -192,6 +196,11 @@ class FakeSessionsRepository {
     return [...this.sessions.values()]
       .filter((s) => s.professorId === professorId && s.date.getTime() === date.getTime())
       .sort((a, b) => a.startTime - b.startTime);
+  }
+  /** Home group of each student of every course. */
+  students = ['g1', 'g1', 'g2', 'g3', null];
+  async countStudents(_courseId, groupIds) {
+    return this.students.filter((groupId) => groupIds.length === 0 || groupIds.includes(groupId)).length;
   }
   async findOpen() {
     return [...this.sessions.values()].filter((s) => s.status === SessionStatus.OPEN);
@@ -214,10 +223,19 @@ class FakeSessionsRepository {
       (s) => s.date >= from && s.date <= to && (!courseId || s.courseId === courseId),
     );
   }
-  async createSession(data) {
-    const row = { id: `new${this.sessions.size + 1}`, status: SessionStatus.SCHEDULED, ...data };
+  async createSession({ groupIds = [], ...data }) {
+    const row = { id: `new${this.sessions.size + 1}`, status: SessionStatus.SCHEDULED, ...data, groups: asGroups(groupIds) };
     this.sessions.set(row.id, row);
     return row;
+  }
+  async findActiveOnDate(date) {
+    return [...this.sessions.values()]
+      .filter((s) => s.date.getTime() === date.getTime() && ['SCHEDULED', 'OPEN'].includes(s.status))
+      .map((s) => ({ ...s, course: this.courses.get(s.courseId), room: this.rooms.get(s.roomId) }));
+  }
+  async addSessionGroups(id, groupIds) {
+    const row = this.sessions.get(id);
+    this.sessions.set(id, { ...row, groups: [...row.groups, ...asGroups(groupIds)] });
   }
   async createSessions(rows) {
     let count = 0;
@@ -259,9 +277,10 @@ class FakeSessionsRepository {
     const course = this.courses.get(slot.courseId);
     return {
       ...slot,
-      course: { code: course.code, name: course.code, lateAfterMinutes: course.lateAfterMinutes },
+      course: { code: course.code, name: course.code, lateAfterMinutes: course.lateAfterMinutes, groups: course.groups },
       professor: { firstName: 'Prof', lastName: slot.professorId, title: null },
       room: { name: this.rooms.get(slot.roomId).name },
+      groups: asGroups(slot.groupIds),
     };
   }
   async findSlots(semesterId) {
@@ -367,6 +386,14 @@ test('getSession returns a ClassSession, or NotFoundError', async () => {
   await assert.rejects(service.getSession('missing'), { name: 'NotFoundError' });
 });
 
+test('getTeaching: who teaches the groups of the course; an unknown course is NotFoundError', async () => {
+  const { service, repository } = setupService();
+  repository.findTeaching = async (id) =>
+    id === 'k1' ? { professorIds: ['p1', 'p2'], lessons: [{ professorId: 'p2', groupIds: ['g1'] }], sessions: [] } : null;
+  assert.deepEqual((await service.getTeaching('k1')).professorsOf('g1'), ['p2']);
+  await assert.rejects(service.getTeaching('kX'), { name: 'NotFoundError' });
+});
+
 test('getSessionsForProfessor: only that professor and day, ordered by startTime', async () => {
   const { service, repository } = setupService();
   repository.addSession({ id: 'late', startTime: new Date('2026-12-10T13:00:00Z') });
@@ -377,6 +404,24 @@ test('getSessionsForProfessor: only that professor and day, ordered by startTime
   const sessions = await service.getSessionsForProfessor('p1', new Date('2026-12-10'));
   assert.deepEqual(sessions.map((s) => s.id), ['early', 'late']);
   assert.deepEqual(await service.getSessionsForProfessor('p1', new Date('2026-12-12')), []);
+});
+
+test('getSessionsForProfessor: the counter is for the groups of the session, or for the whole course', async () => {
+  const { service, repository } = setupService();
+  repository.addSession({ id: 'a', groups: asGroups(['g1', 'g2']) });
+  repository.addSession({ id: 'b', groups: asGroups(['g3']) });
+  repository.addSession({ id: 'c', groups: [] });
+  const sessions = await service.getSessionsForProfessor('p1', new Date('2026-12-10'));
+  assert.deepEqual(sessions.map((s) => [s.id, s.enrolledCount]), [['a', 3], ['b', 1], ['c', 5]]);
+});
+
+test('cancelSession: the listener gets the groups of the session', async () => {
+  const { service, repository } = setupService();
+  repository.addSession({ groups: asGroups(['g1']) });
+  const listener = cancelRecorder();
+  service.addSessionCancelledListener(listener);
+  await service.cancelSession('s1', PROFESSOR, 'Salla në rinovim');
+  assert.deepEqual(listener.cancelled[0].groups.map((g) => g.id), ['g1']);
 });
 
 test('getSessionsForProfessor: each session carries its course code and name', async () => {
@@ -974,9 +1019,12 @@ function timetableService() {
   const setup = setupService({ at: new Date(2026, 9, 1, 8, 0) });
   const { repository } = setup;
   repository.semesters.set('sem1', SEMESTER);
-  repository.courses.set('k1', { id: 'k1', code: 'DEV101', semesterId: 'sem1', lateAfterMinutes: 10, professors: [{ id: 'p1' }] });
-  repository.courses.set('k2', { id: 'k2', code: 'DEV102', semesterId: 'sem1', lateAfterMinutes: 15, professors: [{ id: 'p2' }, { id: 'p1' }] });
-  repository.courses.set('old', { id: 'old', code: 'OLD1', semesterId: 'sem0', lateAfterMinutes: 15, professors: [{ id: 'p1' }] });
+  repository.courses.set('k1', { id: 'k1', code: 'DEV101', semesterId: 'sem1', lateAfterMinutes: 10, professors: [{ id: 'p1' }], groups: [] });
+  repository.courses.set('k2', { id: 'k2', code: 'DEV102', semesterId: 'sem1', lateAfterMinutes: 15, professors: [{ id: 'p2' }, { id: 'p1' }], groups: [] });
+  repository.courses.set('old', { id: 'old', code: 'OLD1', semesterId: 'sem0', lateAfterMinutes: 15, professors: [{ id: 'p1' }], groups: [] });
+  // Two courses for groups: k3 for g1, g2 and g3, k4 only for g1.
+  repository.courses.set('k3', { id: 'k3', code: 'DSS301', semesterId: 'sem1', lateAfterMinutes: 15, professors: [{ id: 'p1' }, { id: 'p2' }], groups: asGroups(['g1', 'g2', 'g3']) });
+  repository.courses.set('k4', { id: 'k4', code: 'JAVA301', semesterId: 'sem1', lateAfterMinutes: 15, professors: [{ id: 'p2' }], groups: asGroups(['g1']) });
   repository.rooms.set('r1', { id: 'r1', name: 'A1' });
   repository.rooms.set('r2', { id: 'r2', name: 'B2' });
   return setup;
@@ -1081,6 +1129,98 @@ test('createSession: a one-off session with the course late tolerance', async ()
   await assert.rejects(service.createSession(ADMIN, past), { name: 'InvalidInputError' });
   await assert.rejects(service.createSession(ADMIN, { ...past, date: '2026-10-03', roomId: 'x' }), { name: 'NotFoundError' });
   await assert.rejects(service.createSession(ADMIN, { ...past, date: '2026-13-03' }), { name: 'InvalidInputError' });
+});
+
+// ---------- lessons for groups ----------
+
+const names = (lesson) => lesson.groups.map((g) => g.name);
+
+test('saveTimetableSlot: only groups that take the course, and at least one if it has groups', async () => {
+  const { service } = timetableService();
+  const save = (overrides) => service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput(overrides));
+  await assert.rejects(save({ courseId: 'k4', professorId: 'p2', groupIds: ['g1', 'g2'] }), { name: 'InvalidInputError', message: /JAVA301/ });
+  await assert.rejects(save({ courseId: 'k1', groupIds: ['g1'] }), { name: 'InvalidInputError' });
+  await assert.rejects(save({ courseId: 'k3' }), { name: 'InvalidInputError', message: /së paku një grup/ });
+  assert.deepEqual(names(await save({ courseId: 'k3', groupIds: ['g1', 'g2'] })), ['G1', 'G2']);
+});
+
+test('saveTimetableSlot: the same lesson for another group joins the existing one, also in its sessions', async () => {
+  const { service, repository } = timetableService();
+  const lesson = slotInput({ courseId: 'k3', groupIds: ['g1'] });
+  const first = await service.saveTimetableSlot(ADMIN, null, 'sem1', lesson);
+  await service.generateFromTimetable(ADMIN, 'sem1');
+
+  const joined = await service.saveTimetableSlot(ADMIN, null, 'sem1', { ...lesson, groupIds: ['g1', 'g2'] });
+  assert.equal(joined.id, first.id);
+  assert.deepEqual(names(joined), ['G1', 'G2']);
+  assert.equal(repository.slots.size, 1);
+  const sessions = await service.listSessions({ from: SEMESTER.startDate, to: SEMESTER.endDate });
+  assert.equal(sessions.length, 2); // one session a week, so one QR code
+  for (const session of sessions) assert.deepEqual(names(session), ['G1', 'G2']);
+
+  await assert.rejects(service.saveTimetableSlot(ADMIN, null, 'sem1', lesson), { name: 'InvalidStateError', message: /ekziston/ });
+});
+
+test('saveTimetableSlot: a group cannot be in two lessons at once, also when it joins one', async () => {
+  const { service } = timetableService();
+  const save = (overrides) => service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput(overrides));
+  await save({ courseId: 'k4', professorId: 'p2', roomId: 'r2', groupIds: ['g1'] });
+  const clash = { name: 'InvalidStateError', message: /Grupi G1 ka orë tjetër 10:00–11:30 \(JAVA301\)/ };
+  await assert.rejects(save({ courseId: 'k3', groupIds: ['g1', 'g2'], startTime: '11:00', endTime: '12:00' }), clash);
+  await save({ courseId: 'k3', groupIds: ['g2'] });
+  await assert.rejects(save({ courseId: 'k3', groupIds: ['g1'] }), clash);
+  // Right after the other lesson is fine.
+  await save({ courseId: 'k3', groupIds: ['g1'], startTime: '11:30', endTime: '12:00' });
+});
+
+test('saveTimetableSlot: an old lesson without groups keeps all the groups of its course busy', async () => {
+  const { service, repository } = timetableService();
+  await repository.createSlot({ ...slotInput({ courseId: 'k3', roomId: 'r2' }), semesterId: 'sem1' });
+  const save = (overrides) => service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput(overrides));
+  await assert.rejects(save({ courseId: 'k4', professorId: 'p2', groupIds: ['g1'] }), { message: /Grupi G1/ });
+  await assert.rejects(save({ courseId: 'k3', roomId: 'r2', groupIds: ['g1'] }), { message: /ekziston/ });
+});
+
+test('saveTimetableSlot: changing the groups of a lesson changes its future sessions', async () => {
+  const { service } = timetableService();
+  const lesson = slotInput({ courseId: 'k3', groupIds: ['g1', 'g2'] });
+  const { id } = await service.saveTimetableSlot(ADMIN, null, 'sem1', lesson);
+  await service.generateFromTimetable(ADMIN, 'sem1');
+  await service.saveTimetableSlot(ADMIN, id, null, { ...lesson, groupIds: ['g3'] });
+  const sessions = await service.listSessions({ from: SEMESTER.startDate, to: SEMESTER.endDate });
+  assert.deepEqual(sessions.map(names), [['G3'], ['G3']]);
+});
+
+test('saveTimetableSlot: a lesson changed into another existing one is a clash, not a join', async () => {
+  const { service } = timetableService();
+  const lesson = slotInput({ courseId: 'k3', groupIds: ['g1'] });
+  await service.saveTimetableSlot(ADMIN, null, 'sem1', lesson);
+  const other = await service.saveTimetableSlot(ADMIN, null, 'sem1', { ...lesson, weekday: 4, groupIds: ['g2'] });
+  await assert.rejects(service.saveTimetableSlot(ADMIN, other.id, null, { ...lesson, groupIds: ['g2'] }), { message: /Salla A1/ });
+});
+
+test('createSession: busy room, professor or group is refused; the same session gets the group', async () => {
+  const { service, repository } = timetableService();
+  const input = { courseId: 'k3', professorId: 'p1', roomId: 'r1', date: '2026-10-03', startTime: '14:00', endTime: '15:00', groupIds: ['g1'] };
+  const first = await service.createSession(ADMIN, input);
+  assert.deepEqual(names(first), ['G1']);
+
+  const joined = await service.createSession(ADMIN, { ...input, groupIds: ['g2'] });
+  assert.equal(joined.id, first.id);
+  assert.deepEqual(names(joined), ['G1', 'G2']);
+  await assert.rejects(service.createSession(ADMIN, input), { name: 'InvalidStateError', message: /ekziston/ });
+
+  const later = { ...input, startTime: '14:30', endTime: '15:30', groupIds: ['g3'] };
+  await assert.rejects(service.createSession(ADMIN, later), { message: /Salla A1 është e zënë 14:00–15:00 \(DSS301\)/ });
+  await assert.rejects(service.createSession(ADMIN, { ...later, roomId: 'r2' }), { message: /Profesori/ });
+  const otherRoom = { ...later, roomId: 'r2', professorId: 'p2' };
+  await assert.rejects(service.createSession(ADMIN, { ...otherRoom, groupIds: ['g2'] }), { message: /Grupi G2/ });
+  await service.createSession(ADMIN, otherRoom);
+
+  // A cancelled session takes no room.
+  await service.cancelSession(first.id, ADMIN, 'Salla në rinovim');
+  assert.notEqual((await service.createSession(ADMIN, { ...input, groupIds: ['g1', 'g2'] })).id, first.id);
+  assert.equal(repository.sessions.size, 3);
 });
 
 test('listSessions: the period must be valid and at most a year', async () => {

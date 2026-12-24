@@ -17,7 +17,10 @@ export class IJustificationsService {
     throw new Error('Not implemented');
   }
 
-  /** Justifications of the courses the professor teaches: 'PENDING' or 'DECIDED'. */
+  /**
+   * 'PENDING' or 'DECIDED' justifications of the students whose home group the professor teaches in the course,
+   * and those the professor decided.
+   */
   getForProfessor(professorId, filter) {
     throw new Error('Not implemented');
   }
@@ -32,7 +35,7 @@ export class IJustificationsService {
     throw new Error('Not implemented');
   }
 
-  /** The document, only for the student who submitted it or a professor of the course. */
+  /** The document, only for the student who submitted it and the professors who see it in getForProfessor. */
   getDocument(justificationId, user) {
     throw new Error('Not implemented');
   }

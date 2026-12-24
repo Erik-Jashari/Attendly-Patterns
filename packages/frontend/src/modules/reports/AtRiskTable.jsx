@@ -24,7 +24,7 @@ export default function AtRiskTable({ atRisk }) {
             <tr key={s.studentId}>
               <td>
                 {s.fullName}
-                <div className="muted rp-small">{s.studentNumber}</div>
+                <div className="muted rp-small">{[s.studentNumber, s.group?.name].filter(Boolean).join(' · ')}</div>
               </td>
               <td>
                 {s.unexcusedAbsences} / {atRisk.maxAbsences}

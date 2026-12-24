@@ -3,9 +3,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { adminApi, formatDateTime, formatDay } from '../../common/admin/admin-api.js';
 import '../../common/admin/admin.css';
 import './AdminTimetablePage.css';
+import LessonFields from './LessonFields.jsx';
 import { timetableApi } from './sessions-api.js';
 
-const EMPTY_SLOT = { courseId: '', professorId: '', roomId: '', weekday: 1, startTime: '08:00', endTime: '09:30' };
+const EMPTY_LESSON = { locationId: '', roomId: '', groupIds: [], courseId: '', professorId: '' };
+const EMPTY_SLOT = { ...EMPTY_LESSON, weekday: 1, startTime: '08:00', endTime: '09:30' };
 const UPCOMING_DAYS = 14;
 
 const STATUS_BADGE = {
@@ -23,55 +25,7 @@ function localDay(plusDays = 0) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
-const professorName = (p) => [p.title, p.firstName, p.lastName].filter(Boolean).join(' ');
-
-/** Course, professor and room pickers shared by the slot form and the one-off session form. */
-function CourseFields({ form, setForm, courses, rooms }) {
-  const course = courses.find((c) => c.id === form.courseId);
-  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-  function pickCourse(e) {
-    const picked = courses.find((c) => c.id === e.target.value);
-    // The professor must teach the course: preselect its first professor.
-    setForm((f) => ({ ...f, courseId: e.target.value, professorId: picked?.professors[0]?.id ?? '' }));
-  }
-  return (
-    <>
-      <label>
-        Lënda
-        <select required value={form.courseId} onChange={pickCourse}>
-          <option value="">Zgjidhni…</option>
-          {courses.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.code} · {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Profesori
-        <select required value={form.professorId} onChange={set('professorId')} disabled={!course}>
-          <option value="">Zgjidhni…</option>
-          {course?.professors.map((p) => (
-            <option key={p.id} value={p.id}>
-              {professorName(p)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Salla
-        <select required value={form.roomId} onChange={set('roomId')}>
-          <option value="">Zgjidhni…</option>
-          {rooms.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.location.name} · {r.name}
-            </option>
-          ))}
-        </select>
-      </label>
-    </>
-  );
-}
+const groupNames = ({ groups }) => groups.map((g) => g.name).join(', ') || 'Gjithë lënda';
 
 /**
  * The admin plans the semester: a weekly timetable (one slot = "DEV101, Monday 10:00–11:30, A1")
@@ -83,6 +37,7 @@ export default function AdminTimetablePage() {
   const [semesterId, setSemesterId] = useState('');
   const [allCourses, setAllCourses] = useState([]);
   const [rooms, setRooms] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [slots, setSlots] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [editing, setEditing] = useState(null); // null | 'new' | slot
@@ -91,15 +46,16 @@ export default function AdminTimetablePage() {
   const [message, setMessage] = useState(null);
   const [reload, setReload] = useState(0);
 
-  // Semesters, courses and rooms once.
+  // Semesters, courses, rooms and groups once.
   useEffect(() => {
     let active = true;
-    Promise.all([adminApi.listSemesters(), adminApi.listCourses(), adminApi.listRooms()])
-      .then(([semesterList, courseList, roomList]) => {
+    Promise.all([adminApi.listSemesters(), adminApi.listCourses(), adminApi.listRooms(), adminApi.listGroups()])
+      .then(([semesterList, courseList, roomList, groupList]) => {
         if (!active) return;
         setSemesters(semesterList);
         setAllCourses(courseList);
         setRooms(roomList);
+        setGroups(groupList);
         // Start with the semester that contains today (one with courses first), else the newest.
         const today = localDay();
         const current = semesterList.filter((s) => s.startDate.slice(0, 10) <= today && today <= s.endDate.slice(0, 10));
@@ -160,16 +116,20 @@ export default function AdminTimetablePage() {
   function editSlot(slot) {
     setOneOff(null);
     setEditing(slot ?? 'new');
-    setSlotForm(slot ? { ...EMPTY_SLOT, ...slot } : EMPTY_SLOT);
+    setSlotForm(slot ? { ...EMPTY_SLOT, ...slot, groupIds: slot.groups.map((g) => g.id) } : EMPTY_SLOT);
   }
 
   async function saveSlot(event) {
     event.preventDefault();
-    const body = { ...slotForm, weekday: Number(slotForm.weekday), semesterId };
-    const { courseId, professorId, roomId, weekday, startTime, endTime } = body;
+    const { courseId, professorId, roomId, groupIds, startTime, endTime } = slotForm;
+    const body = { semesterId, courseId, professorId, roomId, groupIds, weekday: Number(slotForm.weekday), startTime, endTime };
     const ok = await act(
-      () => timetableApi.save(editing === 'new' ? null : editing.id, { semesterId, courseId, professorId, roomId, weekday, startTime, endTime }),
-      editing === 'new' ? 'Ora u shtua në orar.' : 'Ora u ndryshua. Seancat e ardhshme u zhvendosën.',
+      () => timetableApi.save(editing === 'new' ? null : editing.id, body),
+      (saved) => {
+        if (editing !== 'new') return 'Ora u ndryshua, bashkë me seancat e saj të ardhshme.';
+        // The same lesson was already there: the server added the groups to it.
+        return slots.some((s) => s.id === saved.id) ? `Kjo orë ekzistonte: tani është për ${groupNames(saved)}.` : 'Ora u shtua në orar.';
+      },
     );
     if (ok) setEditing(null);
   }
@@ -194,7 +154,12 @@ export default function AdminTimetablePage() {
 
   async function createOneOff(event) {
     event.preventDefault();
-    const ok = await act(() => timetableApi.createSession(oneOff), 'Seanca e veçantë u krijua.');
+    const { courseId, professorId, roomId, groupIds, date, startTime, endTime } = oneOff;
+    const ok = await act(
+      () => timetableApi.createSession({ courseId, professorId, roomId, groupIds, date, startTime, endTime }),
+      (saved) =>
+        saved.groups.length > groupIds.length ? `Kjo seancë ekzistonte: tani është për ${groupNames(saved)}.` : 'Seanca e veçantë u krijua.',
+    );
     if (ok) setOneOff(null);
   }
 
@@ -233,7 +198,14 @@ export default function AdminTimetablePage() {
       {editing && (
         <form className="card admin-form" onSubmit={saveSlot}>
           <h3 className="admin-wide">{editing === 'new' ? 'Orë e re në orar' : `Ndrysho: ${editing.courseCode}`}</h3>
-          <CourseFields form={slotForm} setForm={setSlotForm} courses={courses} rooms={rooms} />
+          <LessonFields
+            key={editing === 'new' ? 'new' : editing.id}
+            form={slotForm}
+            setForm={setSlotForm}
+            courses={courses}
+            rooms={rooms}
+            groups={groups}
+          />
           <label>
             Dita
             <select value={slotForm.weekday} onChange={(e) => setSlotForm((f) => ({ ...f, weekday: e.target.value }))}>
@@ -288,6 +260,7 @@ export default function AdminTimetablePage() {
                       {slot.startTime}–{slot.endTime}
                     </span>
                     <strong>{slot.courseCode}</strong>
+                    <span className="tt-slot-groups">{groupNames(slot)}</span>
                     <span>
                       Salla {slot.roomName} · {slot.locationName}
                     </span>
@@ -306,7 +279,7 @@ export default function AdminTimetablePage() {
           className="btn-secondary"
           onClick={() => {
             setEditing(null);
-            setOneOff({ courseId: '', professorId: '', roomId: '', date: localDay(), startTime: '14:00', endTime: '15:30' });
+            setOneOff({ ...EMPTY_LESSON, date: localDay(), startTime: '14:00', endTime: '15:30' });
           }}
         >
           Seancë e veçantë
@@ -316,7 +289,7 @@ export default function AdminTimetablePage() {
       {oneOff && (
         <form className="card admin-form" onSubmit={createOneOff}>
           <h3 className="admin-wide">Seancë e veçantë (p.sh. orë kompensuese)</h3>
-          <CourseFields form={oneOff} setForm={setOneOff} courses={allCourses} rooms={rooms} />
+          <LessonFields form={oneOff} setForm={setOneOff} courses={allCourses} rooms={rooms} groups={groups} />
           <label>
             Data
             <input type="date" required min={localDay()} value={oneOff.date} onChange={(e) => setOneOff((f) => ({ ...f, date: e.target.value }))} />
@@ -344,6 +317,7 @@ export default function AdminTimetablePage() {
             <tr>
               <th>Koha</th>
               <th>Lënda</th>
+              <th>Grupet</th>
               <th>Salla</th>
               <th>Gjendja</th>
               <th />
@@ -352,7 +326,7 @@ export default function AdminTimetablePage() {
           <tbody>
             {sessions.length === 0 && (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={6} className="muted">
                   Nuk ka seanca. Shtoni orë në orar dhe klikoni &quot;Gjenero seancat&quot;.
                 </td>
               </tr>
@@ -368,7 +342,11 @@ export default function AdminTimetablePage() {
                     <strong>{session.courseCode}</strong> {session.courseName}
                     {!session.timetableSlotId && <span className="badge badge-warn tt-extra">e veçantë</span>}
                   </td>
-                  <td>{session.room?.name ?? '—'}</td>
+                  <td>{groupNames(session)}</td>
+                  <td>
+                    {session.room?.name ?? '—'}
+                    {session.location && <div className="muted admin-sub">{session.location.name}</div>}
+                  </td>
                   <td>
                     <span className={badgeClass}>{badgeText}</span>
                     {session.cancelReason && <div className="muted tt-reason">{session.cancelReason}</div>}

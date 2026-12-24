@@ -21,7 +21,7 @@ const STATUS = {
   [JustificationStatus.REJECTED]: { text: 'E refuzuar', badge: 'badge-danger' },
 };
 
-/** The professor's inbox: justifications of the courses they teach, to approve or reject. */
+/** The professor's inbox: justifications of the students of their groups, to approve or reject. */
 export default function JustificationsInboxPage() {
   const [view, setView] = useState('PENDING');
   const [items, setItems] = useState(null);
@@ -131,6 +131,7 @@ function InboxItem({ justification: j, onApprove, onReject }) {
               {j.student?.firstName} {j.student?.lastName}
             </strong>
             {j.student?.studentNumber && <span className="muted"> · {j.student.studentNumber}</span>}
+            {j.student?.homeGroup && <span className="muted"> · {j.student.homeGroup.name}</span>}
           </div>
           <div className="muted">
             {j.course?.code} · mungesa e {j.session ? `${formatDay(j.session.date)}, ora ${formatTime(j.session.startTime)}` : '—'}

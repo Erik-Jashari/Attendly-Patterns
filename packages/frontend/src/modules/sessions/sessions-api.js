@@ -32,9 +32,10 @@ const id = (value) => encodeURIComponent(value);
  * @property {string} startTime ISO
  * @property {string} endTime ISO
  * @property {{name: string} | null} room
+ * @property {{id: string, name: string, direction: string | null}[]} groups none = the whole course
  * @property {'SCHEDULED' | 'OPEN' | 'CLOSED' | 'CANCELLED'} status
  * @property {string | null} cancelReason
- * @property {number | null} enrolledCount only in getMySessions
+ * @property {number | null} enrolledCount the students of its groups, only in getMySessions
  * @property {object | null} security the settings it was opened with (level, twoCodes, scanMinutes, …)
  * @property {string | null} openedAt ISO
  * @property {string | null} secondCheckAt ISO

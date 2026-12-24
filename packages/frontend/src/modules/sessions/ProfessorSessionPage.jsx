@@ -44,6 +44,8 @@ const STATUS_BADGE = {
   [SessionStatus.CANCELLED]: 'badge badge-danger',
 };
 
+const NOBODY_MARKED = Object.freeze({ own: 0, guests: 0 });
+
 /** Today's date as YYYY-MM-DD in local time (toISOString would use UTC and can give yesterday). */
 function localToday() {
   const now = new Date();
@@ -62,6 +64,11 @@ const MONTHS = ['janar', 'shkurt', 'mars', 'prill', 'maj', 'qershor', 'korrik', 
 function formatToday() {
   const d = new Date();
   return `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** "Salla D101 · G1a, G2a"; a session for the whole course has no groups to show. */
+function placeText({ room, groups }) {
+  return [`Salla ${room?.name ?? '—'}`, groups.map((g) => g.name).join(', ')].filter(Boolean).join(' · ');
 }
 
 function StatusBadge({ status }) {
@@ -107,7 +114,7 @@ function CodeProgress({ secondsLeft, seconds }) {
  * "Projektor" puts only this panel on the whole screen, with a large live counter.
  * "Dritare lundruese" shows the code in a small window that stays on top of e.g. PowerPoint.
  */
-function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
+function CurrentQr({ session, marked, busy, onChange, onExtend }) {
   const sessionId = session.id;
   const panelRef = useRef(null);
   const [token, setToken] = useState(null);
@@ -174,7 +181,7 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
             {session.courseCode} · {session.courseName}
           </div>
           <div className="muted">
-            Salla {session.room?.name ?? '—'} · {formatTime(session.startTime)} – {formatTime(session.endTime)}
+            {placeText(session)} · {formatTime(session.startTime)} – {formatTime(session.endTime)}
           </div>
           <div className="ps-rules">
             {level && (
@@ -215,10 +222,11 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
             <QrImage value={token.value} />
             <div className="ps-counter" aria-live="polite">
               <span className="ps-counter-value">
-                {markedCount ?? 0}
+                {marked.own}
                 {counted && <small> / {total}</small>}
               </span>
               <span className="ps-counter-label">të shënuar</span>
+              {marked.guests > 0 && <span className="ps-counter-label">+ {marked.guests} nga grupe të tjera</span>}
             </div>
           </div>
           <CodeProgress secondsLeft={secondsLeft} seconds={seconds} />
@@ -236,8 +244,8 @@ function CurrentQr({ session, markedCount, busy, onChange, onExtend }) {
             <QrImage value={token.value} />
             <CodeProgress secondsLeft={secondsLeft} seconds={seconds} />
             <p>
-              <strong>{session.courseCode}</strong> · {markedCount ?? 0}
-              {counted && ` / ${total}`} të shënuar
+              <strong>{session.courseCode}</strong> · {marked.own}
+              {counted && ` / ${total}`} të shënuar{marked.guests > 0 && ` + ${marked.guests} të tjerë`}
             </p>
           </div>,
           floating.document.body,
@@ -262,7 +270,7 @@ function SessionCard({ session, busy, reviewing, onOpen, onClose, onExtend, onCa
           {session.courseName}
         </div>
         <div className="muted ps-room">
-          Salla {session.room?.name ?? '—'}
+          {placeText(session)}
           {session.enrolledCount !== null && ` · ${session.enrolledCount} studentë`}
         </div>
         {status === SessionStatus.CANCELLED && session.cancelReason && (
@@ -323,7 +331,9 @@ export default function ProfessorSessionPage() {
   const [sessions, setSessions] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [message, setMessage] = useState(null);
-  const [markedCount, setMarkedCount] = useState(null);
+  // Marked in the open session: students of its groups, and of other groups.
+  const [marked, setMarked] = useState(NOBODY_MARKED);
+  const handleCount = useCallback((own, guests) => setMarked({ own, guests }), []);
   const [reviewId, setReviewId] = useState(null); // closed session whose attendance is shown
 
   useEffect(() => {
@@ -398,7 +408,7 @@ export default function ProfessorSessionPage() {
           <CurrentQr
             key={openOne.id}
             session={openOne}
-            markedCount={markedCount}
+            marked={marked}
             busy={busyId !== null}
             onChange={reload}
             onExtend={() => handleExtend(openOne)}
@@ -413,7 +423,7 @@ export default function ProfessorSessionPage() {
             {openOne.security?.bluetoothLaptop && (
               <LaptopHelperPanel key={`helper-${openOne.id}`} sessionId={openOne.id} />
             )}
-            <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} onCountChange={setMarkedCount} />
+            <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} onCountChange={handleCount} />
           </aside>
         </div>
       )}

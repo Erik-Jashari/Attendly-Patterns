@@ -6,22 +6,26 @@ import { ReportExporter } from './ReportExporter.js';
 
 const MARGIN = 40;
 const ROW_HEIGHT = 18;
+const LINE_HEIGHT = 9; // one line of text; a longer value is cut with "…"
 
 /** Table columns: header text, width in points, value of a StudentSummary. */
 const COLUMNS = [
-  { title: 'Nr. i studentit', width: 80, value: (s) => s.studentNumber },
-  { title: 'Emri', width: 145, value: (s) => s.fullName },
+  { title: 'Nr. i studentit', width: 68, value: (s) => s.studentNumber },
+  { title: 'Emri', width: 126, value: (s) => s.fullName },
+  { title: 'Grupi', width: 45, value: (s) => s.group?.name ?? '-' },
+  { title: 'Drejtimi', width: 195, value: (s) => s.group?.direction ?? '-' },
   { title: 'Prezent', width: 42, value: (s) => s.present },
   { title: 'Vonë', width: 34, value: (s) => s.late },
+  { title: 'Me grup tj.', width: 56, value: (s) => s.visits },
   { title: 'Mung.', width: 36, value: (s) => s.absent },
   { title: 'Arsyet.', width: 40, value: (s) => s.excused },
-  { title: '%', width: 40, value: (s) => formatRate(s.attendanceRate) },
-  { title: 'm', width: 28, value: (s) => s.unexcusedAbsences },
-  { title: 'Gjendja', width: 70, value: (s) => s.limitStatus },
+  { title: '%', width: 38, value: (s) => formatRate(s.attendanceRate) },
+  { title: 'm', width: 24, value: (s) => s.unexcusedAbsences },
+  { title: 'Gjendja', width: 58, value: (s) => s.limitStatus },
 ];
 
 /**
- * Exports the report as an A4 PDF (FR-11): a heading with the course, period and totals,
+ * Exports the report as a landscape A4 PDF (FR-11): a heading with the course, period and totals,
  * then a table with one row per student. Long tables continue on new pages with the header repeated.
  * The standard Helvetica font covers the Albanian letters ë and ç.
  */
@@ -32,7 +36,7 @@ export class PdfReportExporter extends ReportExporter {
 
   /** @returns {Promise<ExportFile>} pdfkit writes to a stream, so the file is ready asynchronously */
   export(report) {
-    const doc = new PDFDocument({ size: 'A4', margin: MARGIN, info: { Title: `Raporti ${report.courseCode}` } });
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: MARGIN, info: { Title: `Raporti ${report.courseCode}` } });
     const chunks = [];
     doc.on('data', (chunk) => chunks.push(chunk));
     const done = new Promise((resolve, reject) => {
@@ -54,6 +58,9 @@ export class PdfReportExporter extends ReportExporter {
     doc.text(`Lënda: ${r.courseCode} - ${r.courseName}`);
     doc.text(`Periudha: ${formatDate(r.periodFrom)} - ${formatDate(r.periodTo)}`);
     doc.text(`Përqindja e prezencës: ${formatRate(r.attendanceRate)}`);
+    if (r.groups.length > 0) {
+      doc.text(`Sipas grupeve: ${r.groups.map((g) => `${g.name} ${formatRate(g.attendanceRate)}`).join(', ')}`);
+    }
     doc.text(`Studentë mbi limitin: ${r.studentsOverLimit}`);
     doc.text(`Gjeneruar më: ${formatDate(r.generatedAt)}`);
     doc.moveDown();
@@ -81,7 +88,7 @@ export class PdfReportExporter extends ReportExporter {
     doc.font(isHeader ? 'Helvetica-Bold' : 'Helvetica').fontSize(8);
     let x = MARGIN;
     COLUMNS.forEach((column, i) => {
-      doc.text(String(cells[i] ?? ''), x + 3, y + 5, { width: column.width - 6, lineBreak: false, ellipsis: true });
+      doc.text(String(cells[i] ?? ''), x + 3, y + 5, { width: column.width - 6, height: LINE_HEIGHT, ellipsis: true });
       x += column.width;
     });
     doc.moveTo(MARGIN, y + ROW_HEIGHT).lineTo(MARGIN + width, y + ROW_HEIGHT).strokeColor('#bbbbbb').stroke();

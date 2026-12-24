@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LIMIT_BADGE, LIMIT_TEXT, formatDate, formatRate, toInputDate } from './labels.js';
+import { LIMIT_BADGE, LIMIT_TEXT, STATUS_TEXT, formatDate, formatRate, toInputDate } from './labels.js';
 import { downloadReport, getCourseReport } from './reports-api.js';
 
 const DOWNLOADS = [
@@ -18,7 +18,8 @@ function defaultPeriod() {
 
 /**
  * The detailed report of one course for a period: the table of students, or a download as
- * Excel, PDF or CSV. The period applies only to this part of the page.
+ * Excel, PDF or CSV. The period applies only to this part of the page. In a course with groups the list has
+ * the professor's own groups; students of other groups who came are listed below it.
  * @param {{ courseId: string }} props
  */
 export default function CourseReportPanel({ courseId }) {
@@ -48,7 +49,10 @@ export default function CourseReportPanel({ courseId }) {
   return (
     <section className="card">
       <h3 className="rp-card-title">Raporti sipas periudhës</h3>
-      <p className="muted rp-card-sub">Zgjidhni datat, pastaj shihni listën e studentëve ose shkarkojeni.</p>
+      <p className="muted rp-card-sub">
+        Zgjidhni datat, pastaj shihni listën e studentëve ose shkarkojeni. Excel ka edhe një fletë me çdo student në çdo
+        seancë.
+      </p>
 
       <form className="rp-report-form" onSubmit={handleShow}>
         <label className="rp-field">
@@ -90,22 +94,43 @@ export default function CourseReportPanel({ courseId }) {
 
 function ReportTable({ report }) {
   if (report.students.length === 0) {
-    return <p className="muted rp-report-result">Nuk ka studentë të regjistruar në këtë lëndë.</p>;
+    return (
+      <div className="rp-report-result">
+        <p className="muted">Nuk keni studentë të regjistruar në këtë lëndë.</p>
+        <GuestsTable guests={report.guests} />
+      </div>
+    );
   }
+  const hasGroups = report.groups.length > 0;
   return (
     <div className="rp-report-result">
       <p>
         {formatDate(report.periodFrom)} – {formatDate(report.periodTo)} · Prezenca{' '}
         <strong>{formatRate(report.attendanceRate)}</strong> · Mbi limitin <strong>{report.studentsOverLimit}</strong>
       </p>
+      {hasGroups && (
+        <ul className="rp-groups">
+          {report.groups.map((g) => (
+            <li key={g.id}>
+              <strong>{g.name}</strong> {formatRate(g.attendanceRate)}
+              <div className="muted rp-small">
+                {g.location} · {g.students} {g.students === 1 ? 'student' : 'studentë'}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="table-wrap">
         <table className="rp-table">
           <thead>
             <tr>
               <th>Nr.</th>
               <th>Studenti</th>
+              {hasGroups && <th>Grupi</th>}
+              {hasGroups && <th>Drejtimi</th>}
               <th className="rp-num">Prezent</th>
               <th className="rp-num">Vonë</th>
+              {hasGroups && <th className="rp-num">Me grup tjetër</th>}
               <th className="rp-num">Mungesa</th>
               <th className="rp-num">Arsyetuar</th>
               <th className="rp-num">Prezenca</th>
@@ -118,8 +143,11 @@ function ReportTable({ report }) {
               <tr key={s.studentId}>
                 <td>{s.studentNumber}</td>
                 <td>{s.fullName}</td>
+                {hasGroups && <td>{s.group?.name ?? '–'}</td>}
+                {hasGroups && <td>{s.group?.direction ?? '–'}</td>}
                 <td className="rp-num">{s.present}</td>
                 <td className="rp-num">{s.late}</td>
+                {hasGroups && <td className="rp-num">{s.visits}</td>}
                 <td className="rp-num">{s.absent}</td>
                 <td className="rp-num">{s.excused}</td>
                 <td className="rp-num">{formatRate(s.attendanceRate)}</td>
@@ -134,7 +162,53 @@ function ReportTable({ report }) {
       </div>
       <p className="muted rp-small rp-note">
         “Mungesa gjithsej” numërohet nga fillimi i lëndës; sipas saj caktohet gjendja.
+        {hasGroups && ' “Me grup tjetër” tregon sa nga prezencat janë ndjekur me një grup tjetër.'}
       </p>
+      <GuestsTable guests={report.guests} />
     </div>
+  );
+}
+
+/** Students of other groups who followed a lecture here. They are in no number of the report. */
+function GuestsTable({ guests }) {
+  if (guests.length === 0) return null;
+  return (
+    <section className="rp-guests">
+      <h4>Nga grupe të tjera ({guests.length})</h4>
+      <p className="muted rp-small">Kanë ndjekur ligjëratën me ju. Nuk ndikojnë në përqindjen e grupeve tuaja.</p>
+      <div className="table-wrap">
+        <table className="rp-table">
+          <thead>
+            <tr>
+              <th>Studenti</th>
+              <th>Grupi</th>
+              <th>Drejtimi</th>
+              <th>Profesori i grupit</th>
+              <th>Kur</th>
+            </tr>
+          </thead>
+          <tbody>
+            {guests.map((g) => (
+              <tr key={g.studentId}>
+                <td>
+                  {g.fullName}
+                  <div className="muted rp-small">{g.studentNumber}</div>
+                </td>
+                <td>{g.group?.name ?? '–'}</td>
+                <td>{g.group?.direction ?? '–'}</td>
+                <td>{g.professors.join(', ')}</td>
+                <td>
+                  {g.visits.map((v) => (
+                    <div key={v.date}>
+                      {formatDate(v.date)} · {STATUS_TEXT[v.status]}
+                    </div>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

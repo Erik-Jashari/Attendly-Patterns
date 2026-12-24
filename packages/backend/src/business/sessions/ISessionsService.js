@@ -12,7 +12,8 @@
  * @typedef {import('./SessionCancelledListener.js').SessionCancelledListener} SessionCancelledListener
  * @typedef {{id: string, role: string, ip?: string | null}} Actor the logged-in user
  * @typedef {{courseId: string, professorId: string, roomId: string, weekday: number,
- *            startTime: string, endTime: string}} TimetableSlotInput
+ *            startTime: string, endTime: string, groupIds?: string[]}} TimetableSlotInput groupIds: none
+ *   = the whole course, only for a course that is not assigned to groups
  */
 export class ISessionsService {
   // ---------- one session ----------
@@ -168,7 +169,7 @@ export class ISessionsService {
   // ---------- lists ----------
 
   /**
-   * The professor's sessions on one day, ordered by startTime (may be empty).
+   * The professor's sessions on one day, ordered by startTime (may be empty), each with its enrolledCount.
    * @param {string} professorId
    * @param {Date} date
    * @returns {Promise<ClassSession[]>}
@@ -190,11 +191,12 @@ export class ISessionsService {
 
   /**
    * Creates a one-off session that is not in the timetable (e.g. a make-up lesson). Admin only.
+   * Clashes are refused, and the same lesson again only adds its groups, as in saveTimetableSlot().
    * @param {Actor} actor
    * @param {{courseId: string, professorId: string, roomId: string, date: string,
-   *          startTime: string, endTime: string}} data date "YYYY-MM-DD", times "HH:MM"
-   * @returns {Promise<ClassSession>} the new SCHEDULED session
-   * @throws NotFoundError, InvalidInputError
+   *          startTime: string, endTime: string, groupIds?: string[]}} data date "YYYY-MM-DD", times "HH:MM"
+   * @returns {Promise<ClassSession>} the new SCHEDULED session, or the one that got the groups
+   * @throws NotFoundError, InvalidInputError, InvalidStateError
    */
   createSession(actor, data) {
     throw new Error('Not implemented');
@@ -212,8 +214,9 @@ export class ISessionsService {
 
   /**
    * Creates (slotId null) or changes a weekly slot. Refuses a slot that overlaps another slot in
-   * the same room or of the same professor. Future SCHEDULED sessions of a changed slot are
-   * generated again with the new day, time and room.
+   * the same room, of the same professor or of one of its groups. A new slot with the course, professor,
+   * room and time of an existing one adds its groups to that one. Future SCHEDULED sessions of a
+   * changed slot are generated again with the new day, time, room and groups.
    * @param {Actor} actor
    * @param {string | null} slotId
    * @param {string} semesterId
@@ -245,6 +248,17 @@ export class ISessionsService {
    * @throws NotFoundError
    */
   generateFromTimetable(actor, semesterId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Who teaches which group of the course: whose report a student is in, and who hears about their absences
+   * and justifications. Used by reports and justifications.
+   * @param {string} courseId
+   * @returns {Promise<import('./CourseTeaching.js').CourseTeaching>}
+   * @throws NotFoundError
+   */
+  getTeaching(courseId) {
     throw new Error('Not implemented');
   }
 

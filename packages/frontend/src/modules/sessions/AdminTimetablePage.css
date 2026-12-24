@@ -86,3 +86,41 @@
   font-size: 13px;
   margin-top: 2px;
 }
+
+/* ---------- lesson form: the groups ---------- */
+.tt-groups {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.tt-group-list,
+.tt-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.admin-form .tt-group-list label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.tt-chosen {
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.tt-chosen button {
+  padding: 3px 9px;
+  font-size: 13px;
+}
+.tt-lesson-hint {
+  margin: 0;
+  font-size: 14px;
+}
+.tt-slot-groups {
+  font-weight: 600;
+}

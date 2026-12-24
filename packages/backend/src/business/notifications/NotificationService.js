@@ -6,7 +6,7 @@ import { NotFoundError } from '../../common/errors/domain-errors.js';
  * for users who keep email notifications on. Other areas call notify(); none writes the table.
  *
  * Also implements the sessions module's SessionCancelledListener (onSessionCancelled): the
- * enrolled students are told not to come. Registered in app.js.
+ * session's students are told not to come. Registered in app.js.
  */
 export class NotificationService {
   static #MAX_LIST = 50;
@@ -71,9 +71,10 @@ export class NotificationService {
     return { emailNotifications: Boolean(enabled) };
   }
 
-  /** SessionCancelledListener: every enrolled student learns that the lesson will not take place. */
+  /** SessionCancelledListener: the students of the session's groups learn that it will not take place. */
   async onSessionCancelled(session) {
-    const studentIds = await this.#repository.findEnrolledStudentIds(session.courseId);
+    const groupIds = session.groups.map((group) => group.id);
+    const studentIds = await this.#repository.findEnrolledStudentIds(session.courseId, groupIds);
     const course = session.courseCode ?? 'Lënda';
     await this.notify(studentIds, {
       type: NotificationType.SESSION_CANCELLED,

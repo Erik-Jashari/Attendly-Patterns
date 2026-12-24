@@ -7,13 +7,14 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isoDay = z.string().regex(ISO_DATE, 'Data duhet të jetë VVVV-MM-DD.');
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Ora duhet të jetë OO:MM.');
 const id = z.string().trim().min(1).max(60);
+const groupIds = z.array(id).max(50).default([]); // none = the whole course
 
 /** Shapes of the request bodies and query strings (checked by validateBody / validateQuery). */
 export const SessionsSchemas = Object.freeze({
   cancel: z.object({ reason: z.string().trim().min(3, 'Shkruani arsyen.').max(300) }),
   extend: z.object({ minutes: z.number().int().min(5).max(120) }),
   list: z.object({ courseId: id.optional(), from: isoDay, to: isoDay }),
-  create: z.object({ courseId: id, professorId: id, roomId: id, date: isoDay, startTime: hhmm, endTime: hhmm }),
+  create: z.object({ courseId: id, professorId: id, roomId: id, date: isoDay, startTime: hhmm, endTime: hhmm, groupIds }),
   timetableQuery: z.object({ semesterId: id }),
   slot: z.object({
     semesterId: id.optional(),
@@ -23,6 +24,7 @@ export const SessionsSchemas = Object.freeze({
     weekday: z.number().int().min(1).max(7),
     startTime: hhmm,
     endTime: hhmm,
+    groupIds,
   }),
   generate: z.object({ semesterId: id }),
   courseSecurity: z.object({
@@ -134,7 +136,7 @@ export class SessionsController {
     res.json(await this.#service.listSessions({ courseId, from: new Date(from), to: new Date(to) }));
   };
 
-  /** POST /api/sessions { courseId, professorId, roomId, date, startTime, endTime } → 201 ClassSession */
+  /** POST /api/sessions { courseId, professorId, roomId, date, startTime, endTime, groupIds } → 201 ClassSession */
   create = async (req, res) => {
     res.status(201).json(await this.#service.createSession(AuthGuard.actor(req), req.body));
   };
@@ -152,9 +154,7 @@ export class SessionsController {
 
   /** PUT /api/sessions/timetable/:slotId → 200 slot (a slot stays in its semester) */
   updateSlot = async (req, res) => {
-    const { courseId, professorId, roomId, weekday, startTime, endTime } = req.body;
-    const data = { courseId, professorId, roomId, weekday, startTime, endTime };
-    res.json(await this.#service.saveTimetableSlot(AuthGuard.actor(req), req.params.slotId, null, data));
+    res.json(await this.#service.saveTimetableSlot(AuthGuard.actor(req), req.params.slotId, null, req.body));
   };
 
   /** DELETE /api/sessions/timetable/:slotId → 200 { removedSessions } */
