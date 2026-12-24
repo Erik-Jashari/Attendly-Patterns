@@ -33,7 +33,7 @@ Two people build this. **Step 1 comes first and is merged to `main`. Then Part A
   3. Siguria Kibernetike (two groups)
   4. Inxhinieri e Komunikimit (one group)
   5. Programimi në Web & Mobile (one group)
-- A group belongs to one location, one department and year, and one direction if the year has them. The groups above are all at UBT Dukagjini.
+- A group belongs to one location, one department and year, and one direction if the year has them. A group may also have none, like GFE at UBT Ferizaj. The groups above are all at UBT Dukagjini.
 - Group names change often and follow no fixed rule. The form fills in the location's prefix and the admin types the rest. **Never work out the location from the name:** "GPZ1" also starts with "GP".
 
 ### Courses and students
@@ -53,6 +53,12 @@ Two people build this. **Step 1 comes first and is merged to `main`. Then Part A
 - Their own session then shows "followed with group G6a, Prof. X, 12.01.2027" and does not count toward the absence limit.
 - If the visit is rejected in review or changed to absent by hand, the absence comes back.
 - Attending both sessions counts once. If their own group had no session that week, the visit still counts as attended. An excused absence stays excused.
+- Two missed sessions in one week and one visit: the visit replaces the earlier one, the other stays an absence.
+- A visit that comes before the student's own session: when that session closes, it is saved as "followed with another group" (`COVERED`), not as an absence.
+- A scan that waits for review replaces the absence until the professor rejects it.
+- A student enrolled by hand whose home group does not take the course (for example, repeating it): their scans count, but sessions with groups never mark them absent.
+- When a student's group changes, they leave the old group's courses. Their attendance history stays, and so do courses added by hand.
+- The same group name in two places in a CSV: the row is an error unless the file also has a "lokacioni" column.
 - Save the student's home group on the attendance record, so a later group change does not alter old records.
 
 ## Step 1: shared base (one person, first)

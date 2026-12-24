@@ -1011,6 +1011,32 @@ paths:
     parameters: [{ $ref: '#/components/parameters/id' }]
     put: { tags: [admin], summary: Change a room, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RoomInput' } } } }, responses: { '200': { description: Room } } }
     delete: { tags: [admin], summary: Delete a room (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/departments:
+    get: { tags: [admin], summary: Departments with their years and directions, responses: { '200': { description: List } } }
+    post: { tags: [admin], summary: Create a department, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DepartmentInput' } } } }, responses: { '201': { description: Created } } }
+  /api/admin/departments/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a department, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DepartmentInput' } } } }, responses: { '200': { description: Changed } } }
+    delete: { tags: [admin], summary: Delete a department (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/years:
+    post: { tags: [admin], summary: Create a year of a department, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StudyYearInput' } } } }, responses: { '201': { description: Created } } }
+  /api/admin/years/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a year of a department, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StudyYearInput' } } } }, responses: { '200': { description: Changed } } }
+    delete: { tags: [admin], summary: Delete a year of a department (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/directions:
+    post: { tags: [admin], summary: Create a direction of a year, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DirectionInput' } } } }, responses: { '201': { description: Created } } }
+  /api/admin/directions/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a direction of a year, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DirectionInput' } } } }, responses: { '200': { description: Changed } } }
+    delete: { tags: [admin], summary: Delete a direction of a year (only if unused), responses: { '204': { description: Deleted } } }
+  /api/admin/groups:
+    get: { tags: [admin], summary: Groups with their location and direction, responses: { '200': { description: List } } }
+    post: { tags: [admin], summary: Create a group, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GroupInput' } } } }, responses: { '201': { description: Created } } }
+  /api/admin/groups/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    put: { tags: [admin], summary: Change a group, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GroupInput' } } } }, responses: { '200': { description: Changed } } }
+    delete: { tags: [admin], summary: Delete a group (only if unused), responses: { '204': { description: Deleted } } }
   /api/admin/semesters:
     get: { tags: [admin], summary: Semesters, responses: { '200': { description: Semesters } } }
     post: { tags: [admin], summary: Create a semester, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '201': { description: Semester } } }
@@ -1127,6 +1153,31 @@ components:
         name: { type: string, example: D101 }
         locationId: { type: string }
         capacity: { type: [integer, 'null'] }
+    DepartmentInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+    StudyYearInput:
+      type: object
+      required: [number]
+      properties:
+        departmentId: { type: string, description: Only when creating }
+        number: { type: integer, minimum: 1, maximum: 6 }
+    DirectionInput:
+      type: object
+      required: [name]
+      properties:
+        studyYearId: { type: string, description: Only when creating }
+        name: { type: string }
+    GroupInput:
+      type: object
+      required: [name, locationId, studyYearId]
+      properties:
+        name: { type: string, example: G1a }
+        locationId: { type: string }
+        studyYearId: { type: string }
+        directionId: { type: [string, 'null'], description: One of the year's directions }
     SemesterInput:
       type: object
       required: [name, startDate, endDate]

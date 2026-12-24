@@ -142,6 +142,13 @@
   font-size: 14px;
   color: var(--text-h);
 }
+.admin-table .admin-indent {
+  padding-left: 32px;
+}
+.admin-table th .admin-row-actions button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
 .admin-table .admin-end {
   text-align: right;
 }

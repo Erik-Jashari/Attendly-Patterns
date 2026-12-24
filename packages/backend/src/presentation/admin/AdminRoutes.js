@@ -4,6 +4,7 @@ import { AuthGuard } from '../../common/auth/auth-guard.js';
 import { validateBody, validateQuery } from '../../common/http/validate.js';
 import { AdminCampusSchemas } from './AdminCampusController.js';
 import { AdminCourseSchemas } from './AdminCoursesController.js';
+import { AdminStructureSchemas } from './AdminStructureController.js';
 import { AdminUserSchemas } from './AdminUsersController.js';
 
 /** CSV uploads are sent as text (the global JSON parser has a 100 kB limit, these may be larger). */
@@ -16,8 +17,9 @@ export class AdminRoutes {
    * @param {import('./AdminUsersController.js').AdminUsersController} controllers.users
    * @param {import('./AdminCoursesController.js').AdminCoursesController} controllers.courses
    * @param {import('./AdminCampusController.js').AdminCampusController} controllers.campus
+   * @param {import('./AdminStructureController.js').AdminStructureController} controllers.structure
    */
-  static create({ users, courses, campus }) {
+  static create({ users, courses, campus, structure }) {
     const router = Router();
     router.use(AuthGuard.requireRole(UserRole.ADMIN));
 
@@ -52,6 +54,21 @@ export class AdminRoutes {
     router.post('/rooms', validateBody(AdminCampusSchemas.room), campus.createRoom);
     router.put('/rooms/:id', validateBody(AdminCampusSchemas.room), campus.updateRoom);
     router.delete('/rooms/:id', campus.deleteRoom);
+
+    router.get('/departments', structure.listDepartments);
+    router.post('/departments', validateBody(AdminStructureSchemas.department), structure.createDepartment);
+    router.put('/departments/:id', validateBody(AdminStructureSchemas.department), structure.updateDepartment);
+    router.delete('/departments/:id', structure.deleteDepartment);
+    router.post('/years', validateBody(AdminStructureSchemas.createYear), structure.createYear);
+    router.put('/years/:id', validateBody(AdminStructureSchemas.updateYear), structure.updateYear);
+    router.delete('/years/:id', structure.deleteYear);
+    router.post('/directions', validateBody(AdminStructureSchemas.createDirection), structure.createDirection);
+    router.put('/directions/:id', validateBody(AdminStructureSchemas.updateDirection), structure.updateDirection);
+    router.delete('/directions/:id', structure.deleteDirection);
+    router.get('/groups', structure.listGroups);
+    router.post('/groups', validateBody(AdminStructureSchemas.group), structure.createGroup);
+    router.put('/groups/:id', validateBody(AdminStructureSchemas.group), structure.updateGroup);
+    router.delete('/groups/:id', structure.deleteGroup);
 
     router.get('/semesters', campus.listSemesters);
     router.post('/semesters', validateBody(AdminCampusSchemas.semester), campus.createSemester);

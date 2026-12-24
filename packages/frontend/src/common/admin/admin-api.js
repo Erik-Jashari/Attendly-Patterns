@@ -67,6 +67,21 @@ export const adminApi = {
   saveRoom: (roomId, body) => request(roomId ? `/rooms/${id(roomId)}` : '/rooms', { method: roomId ? 'PUT' : 'POST', body }),
   deleteRoom: (roomId) => request(`/rooms/${id(roomId)}`, { method: 'DELETE' }),
 
+  listDepartments: () => request('/departments'),
+  saveDepartment: (departmentId, body) =>
+    request(departmentId ? `/departments/${id(departmentId)}` : '/departments', { method: departmentId ? 'PUT' : 'POST', body }),
+  deleteDepartment: (departmentId) => request(`/departments/${id(departmentId)}`, { method: 'DELETE' }),
+  saveYear: (yearId, body) =>
+    request(yearId ? `/years/${id(yearId)}` : '/years', { method: yearId ? 'PUT' : 'POST', body }),
+  deleteYear: (yearId) => request(`/years/${id(yearId)}`, { method: 'DELETE' }),
+  saveDirection: (directionId, body) =>
+    request(directionId ? `/directions/${id(directionId)}` : '/directions', { method: directionId ? 'PUT' : 'POST', body }),
+  deleteDirection: (directionId) => request(`/directions/${id(directionId)}`, { method: 'DELETE' }),
+  listGroups: () => request('/groups'),
+  saveGroup: (groupId, body) =>
+    request(groupId ? `/groups/${id(groupId)}` : '/groups', { method: groupId ? 'PUT' : 'POST', body }),
+  deleteGroup: (groupId) => request(`/groups/${id(groupId)}`, { method: 'DELETE' }),
+
   listSemesters: () => request('/semesters'),
   saveSemester: (semesterId, body) =>
     request(semesterId ? `/semesters/${id(semesterId)}` : '/semesters', { method: semesterId ? 'PUT' : 'POST', body }),

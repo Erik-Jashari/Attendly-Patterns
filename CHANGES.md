@@ -74,7 +74,7 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 | **Semesters** | Start and end dates and **holidays** (no sessions are created on them) |
 | **Audit log** | Filterable, paginated view of the audit log |
 
-- The tabs start with the overview: Universiteti, Përdoruesit, Lëndët, Orari, Semestrat, Lokacionet, Sallat, Auditimi.
+- The tabs start with the overview: Universiteti, Përdoruesit, Lëndët, Orari, Semestrat, Lokacionet, Sallat, Departamentet, Grupet, Auditimi.
 - Each page keeps its list short, and the rarer things open on demand:
   - **Users:** one **"Menaxho"** button per row opens the user's data and the account actions that apply to them (new password, unlock, reset device, reset 2FA, unlink, deactivate), each with a line that says when it is needed.
   - **Courses:** the edit form and the student list open one at a time; enrolling is behind **"Shto studentë"**.
@@ -458,6 +458,12 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 - `ClassSession` gives its `location` and its `groups` (id, name, direction). Generated sessions copy the groups of their lesson. **No groups means the whole course**, as before.
 - **Scanning rules are per professor and course**, so two professors of one course do not overwrite each other. Rules saved by an admin go to every professor of the course.
 
+### Part A, piece 1: departments and groups
+- **"Departamentet"**: departments with their years, and the directions of each year. **"Grupet"**: groups, each at one location, in one year and in one of its directions or none.
+- Choosing a location fills in its group prefix and the admin types the rest. The location is never worked out from the name.
+- A group name is unique in one year at one location. Anything in use cannot be deleted.
+- Classes: `StructureAdminService`, `AdminStructureRepository`, `AdminStructureController`, `AdminDepartmentsPage`, `AdminGroupsPage`.
+
 ### Step 1: ready in the database, used by the next parts
 - Departments, years, directions and groups; groups on courses, lessons and sessions; the student's home group. A group may have no direction even when its year has some (GFE).
 - `COVERED`, a new attendance status: missed, but followed with another group in the same week. The record points to the visit (`coveredBy`), and a visit covers at most one session. It is not an absence, so counts of `ABSENT` need no change. Until Part A only the seed creates it.
@@ -548,6 +554,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Headcount and pairs: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `GET` and `PUT /api/reports/sessions/:id/headcount`, and `GET /api/reports/courses/:id/scan-pairs`.
    - Name check and exit scan: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `POST /api/attendance/sessions/:id/spot-check` and `POST /api/attendance/records/:id/spot-check`; an exit scan answers with `checkOut: true` and `leftAt`.
    - Locations and groups: run `npm run db:migrate` and `npm run db:generate`. New admin endpoints `/api/admin/locations` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`); a room takes `locationId` instead of `building` and GPS fields; a session has `location` and `groups`, and its `room` is only `{ id, name }`.
+   - Part A: new admin endpoints `/api/admin/departments`, `/years`, `/directions` and `/groups` (`POST`, `PUT /:id`, `DELETE /:id`; `GET` for departments and groups).
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
 

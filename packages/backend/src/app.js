@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import { AdminAuditService } from './business/admin/AdminAuditService.js';
 import { CampusAdminService } from './business/admin/CampusAdminService.js';
 import { CourseAdminService } from './business/admin/CourseAdminService.js';
+import { StructureAdminService } from './business/admin/StructureAdminService.js';
 import { UserAdminService } from './business/admin/UserAdminService.js';
 import { ActiveStudentRule } from './business/attendance/ActiveStudentRule.js';
 import { AttendanceService } from './business/attendance/AttendanceService.js';
@@ -45,6 +46,7 @@ import { errorHandler } from './common/http/error-handler.js';
 import { EventHub } from './common/realtime/EventHub.js';
 import { AdminCampusRepository } from './data/admin/AdminCampusRepository.js';
 import { AdminCourseRepository } from './data/admin/AdminCourseRepository.js';
+import { AdminStructureRepository } from './data/admin/AdminStructureRepository.js';
 import { AdminUserRepository } from './data/admin/AdminUserRepository.js';
 import { AttendanceRepository } from './data/attendance/AttendanceRepository.js';
 import { AuditRepository } from './data/audit/AuditRepository.js';
@@ -67,6 +69,7 @@ import { NotificationsRoutes } from './presentation/notifications/NotificationsR
 import { AdminCampusController } from './presentation/admin/AdminCampusController.js';
 import { AdminCoursesController } from './presentation/admin/AdminCoursesController.js';
 import { AdminRoutes } from './presentation/admin/AdminRoutes.js';
+import { AdminStructureController } from './presentation/admin/AdminStructureController.js';
 import { AdminUsersController } from './presentation/admin/AdminUsersController.js';
 import { HeadcountRepository } from './data/reports/HeadcountRepository.js';
 import { ReportsRepository } from './data/reports/ReportsRepository.js';
@@ -190,6 +193,7 @@ export function createApp() {
 
   // ---------- shared: admin area ----------
   const adminCampusRepository = new AdminCampusRepository();
+  const structureRepository = new AdminStructureRepository();
   const userAdmin = new UserAdminService({
     users: new AdminUserRepository(),
     auth: authService,
@@ -199,6 +203,7 @@ export function createApp() {
   });
   const courseAdmin = new CourseAdminService({ courses: new AdminCourseRepository(), campus: adminCampusRepository, audit });
   const campusAdmin = new CampusAdminService({ campus: adminCampusRepository, audit });
+  const structureAdmin = new StructureAdminService({ structure: structureRepository, campus: adminCampusRepository, audit });
 
   // reports only reads: attendance and sessions through their services (DDD 8.2 C4).
   const reportsRepository = new ReportsRepository();
@@ -250,6 +255,7 @@ export function createApp() {
       users: new AdminUsersController(userAdmin),
       courses: new AdminCoursesController(courseAdmin),
       campus: new AdminCampusController(campusAdmin, new AdminAuditService(audit)),
+      structure: new AdminStructureController(structureAdmin),
     }),
   );
   app.use('/api/sessions', SessionsRoutes.create(new SessionsController(sessionsService, events)));
