@@ -66,7 +66,11 @@ export default function CourseInsights({ courseId }) {
 
         <section className="card">
           <h3 className="rp-card-title">Studentët në rrezik</h3>
-          <p className="muted rp-card-sub">Lejohen {atRisk.maxAbsences} mungesa të paarsyetuara.</p>
+          <p className="muted rp-card-sub">
+            {atRisk.maxAbsences === null
+              ? 'Nuk keni limit mungesash për këtë lëndë.'
+              : `Lejohen ${atRisk.maxAbsences} mungesa të paarsyetuara.`}
+          </p>
           <AtRiskTable atRisk={atRisk} />
         </section>
       </div>

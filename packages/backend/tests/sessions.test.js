@@ -11,6 +11,7 @@ import { ISessionsService } from '../src/business/sessions/ISessionsService.js';
 import { QrToken } from '../src/business/sessions/QrToken.js';
 import { QrTokenFactory } from '../src/business/sessions/QrTokenFactory.js';
 import { SecurityPolicyFactory } from '../src/business/sessions/SecurityPolicyFactory.js';
+import { LessonMovedListener } from '../src/business/sessions/LessonMovedListener.js';
 import { SessionCancelledListener } from '../src/business/sessions/SessionCancelledListener.js';
 import { SessionClosedListener } from '../src/business/sessions/SessionClosedListener.js';
 import { SessionScheduler } from '../src/business/sessions/SessionScheduler.js';
@@ -157,8 +158,11 @@ test('interfaces: every operation throws Not implemented', () => {
     'listTimetable',
     'saveTimetableSlot',
     'deleteTimetableSlot',
-    'generateFromTimetable',
+    'moveTimetableSlot',
+    'checkSemesterCalendar',
+    'updateSemesterSessions',
     'addSessionCancelledListener',
+    'addLessonMovedListener',
     'getOwnSession',
     'startSecondCheck',
     'getSecondCheck',
@@ -171,6 +175,7 @@ test('interfaces: every operation throws Not implemented', () => {
   for (const op of operations) assert.throws(() => service[op](), /Not implemented/);
   assert.throws(() => new SessionClosedListener().onSessionClosed('s1'), /Not implemented/);
   assert.throws(() => new SessionCancelledListener().onSessionCancelled(makeSession()), /Not implemented/);
+  assert.throws(() => new LessonMovedListener().onLessonMoved({}), /Not implemented/);
 });
 
 // ---------- SessionsService ----------
@@ -219,9 +224,10 @@ class FakeSessionsRepository {
     return true;
   }
   async findBetween({ courseId, from, to }) {
-    return [...this.sessions.values()].filter(
-      (s) => s.date >= from && s.date <= to && (!courseId || s.courseId === courseId),
-    );
+    return [...this.sessions.values()]
+      .filter((s) => s.date >= from && s.date <= to && (!courseId || s.courseId === courseId))
+      .sort((a, b) => a.startTime - b.startTime)
+      .map((s) => ({ ...s, timetableSlot: this.slots.has(s.timetableSlotId) ? this.#withNames(this.slots.get(s.timetableSlotId)) : null }));
   }
   async createSession({ groupIds = [], ...data }) {
     const row = { id: `new${this.sessions.size + 1}`, status: SessionStatus.SCHEDULED, ...data, groups: asGroups(groupIds) };
@@ -229,25 +235,36 @@ class FakeSessionsRepository {
     return row;
   }
   async findActiveOnDate(date) {
+    return this.findActiveBetween(date, date);
+  }
+  async findActiveBetween(from, to) {
     return [...this.sessions.values()]
-      .filter((s) => s.date.getTime() === date.getTime() && ['SCHEDULED', 'OPEN'].includes(s.status))
+      .filter((s) => s.date >= from && s.date <= to && ['SCHEDULED', 'OPEN'].includes(s.status))
       .map((s) => ({ ...s, course: this.courses.get(s.courseId), room: this.rooms.get(s.roomId) }));
   }
   async addSessionGroups(id, groupIds) {
     const row = this.sessions.get(id);
     this.sessions.set(id, { ...row, groups: [...row.groups, ...asGroups(groupIds)] });
   }
-  async createSessions(rows) {
-    let count = 0;
-    for (const data of rows) {
+  async findSessionsOfSlots(slotIds, from) {
+    return [...this.sessions.values()].filter((s) => slotIds.includes(s.timetableSlotId) && s.originalDate >= from);
+  }
+  #nextSession = 1;
+  async applyTimetable({ create, update, removeIds }) {
+    for (const id of removeIds) this.sessions.delete(id);
+    for (const { id, groupIds, ...data } of update) {
+      this.sessions.set(id, { ...this.sessions.get(id), ...data, groups: asGroups(groupIds) });
+    }
+    let created = 0;
+    for (const data of create) {
       const duplicate = [...this.sessions.values()].some(
         (s) => s.timetableSlotId === data.timetableSlotId && s.originalDate?.getTime() === data.originalDate.getTime(),
       );
       if (duplicate) continue;
-      await this.createSession(data);
-      count++;
+      await this.createSession({ ...data, id: `auto${this.#nextSession++}` });
+      created++;
     }
-    return count;
+    return { created, changed: update.length, removed: removeIds.length };
   }
   async deleteScheduledOfSlot(slotId, fromDate) {
     let count = 0;
@@ -281,7 +298,24 @@ class FakeSessionsRepository {
       professor: { firstName: 'Prof', lastName: slot.professorId, title: null },
       room: { name: this.rooms.get(slot.roomId).name },
       groups: asGroups(slot.groupIds),
+      moves: this.moves
+        .filter((m) => m.slotId === slot.id)
+        .map((m) => ({
+          ...m,
+          room: { name: this.rooms.get(m.roomId).name },
+          _count: { sessions: [...this.sessions.values()].filter((s) => s.moveId === m.id && s.status === SessionStatus.SCHEDULED).length },
+        })),
     };
+  }
+  moves = [];
+  async createMove(data) {
+    const move = { id: `move${this.moves.length + 1}`, ...data };
+    this.moves.push(move);
+    return move;
+  }
+  async endOpenMoves(slotId, week, weekBefore) {
+    const isOpen = (m) => m.slotId === slotId && !m.lastWeek;
+    this.moves = this.moves.filter((m) => !isOpen(m) || m.firstWeek < week).map((m) => (isOpen(m) ? { ...m, lastWeek: weekBefore } : m));
   }
   async findSlots(semesterId) {
     return [...this.slots.values()].filter((s) => s.semesterId === semesterId).map((s) => this.#withNames(s));
@@ -330,6 +364,7 @@ class FakeSessionsRepository {
         name: 'Lënda testuese',
         requireLocation: false,
         lateAfterMinutes: 15,
+        maxAbsences: 3,
         professors: [{ id: 'p1' }],
         security: { level: 'RELAXED', overrides: { codeSeconds: 30 } }, // p1's rules
       },
@@ -349,10 +384,12 @@ class FakeSessionsRepository {
       .filter((c) => c.professors.some((p) => p.id === professorId))
       .map((c) => this.#withRulesOf(c, professorId));
   }
-  async saveCourseSecurity(courseId, professorIds, level, overrides) {
+  async saveCourseSecurity(courseId, professorIds, level, overrides, limit = {}) {
     for (const professorId of professorIds) {
-      if (professorId === 'p1') this.securities.get(courseId).security = { level, overrides };
-      else this.otherSecurities.set(`${courseId}/${professorId}`, { level, overrides });
+      const before = this.#withRulesOf(this.securities.get(courseId), professorId).security;
+      const saved = { ...before, level, overrides, ...limit };
+      if (professorId === 'p1') this.securities.get(courseId).security = saved;
+      else this.otherSecurities.set(`${courseId}/${professorId}`, saved);
     }
   }
   confirmations = [];
@@ -859,7 +896,7 @@ test('TimetableSessionFactory: each session gets the groups of its lesson', () =
   const day = new Date('2026-10-05T00:00:00Z'); // a Monday
   const slot = { courseId: 'k1', professorId: 'p1', roomId: 'r1', weekday: 1, startTime: '10:00', endTime: '11:30', lateAfterMinutes: 15 };
   const sessions = new TimetableSessionFactory().create(
-    { startDate: day, endDate: day, holidays: [] },
+    { startDate: day, endDate: day, teachingWeeks: 1, holidays: [] },
     [{ ...slot, id: 'a', groupIds: ['g1', 'g2'] }, { ...slot, id: 'b' }],
     day,
   );
@@ -980,7 +1017,7 @@ test('extendSession: minutes outside 5–120, another professor, or a final sess
 // ---------- timetable ----------
 
 const day = (iso) => new Date(`${iso}T00:00:00Z`);
-const SEMESTER = { id: 'sem1', name: 'Test', startDate: day('2026-10-05'), endDate: day('2026-10-18'), holidays: [day('2026-10-12')] };
+const SEMESTER = { id: 'sem1', name: 'Test', startDate: day('2026-10-05'), endDate: day('2026-10-18'), teachingWeeks: 2, holidays: [day('2026-10-12')] };
 const slot = (overrides = {}) => ({
   id: 'slot1',
   courseId: 'k1',
@@ -1045,16 +1082,16 @@ const slotInput = (overrides = {}) => ({
   ...overrides,
 });
 
-test('generateFromTimetable: creates the sessions once; running it again creates nothing', async () => {
+test('saveTimetableSlot: creates the sessions of the lesson at once; updating again creates nothing', async () => {
   const { service, repository } = timetableService();
-  await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
+  const saved = await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
 
-  assert.deepEqual(await service.generateFromTimetable(ADMIN, 'sem1'), { created: 2, skipped: 0 });
-  assert.deepEqual(await service.generateFromTimetable(ADMIN, 'sem1'), { created: 0, skipped: 2 });
+  assert.deepEqual(saved.sessions, { created: 2, changed: 0, removed: 0 });
+  assert.deepEqual(await service.updateSemesterSessions(ADMIN, 'sem1'), { created: 0, removed: 0 });
   const sessions = [...repository.sessions.values()];
   assert.equal(sessions.length, 2);
   assert.ok(sessions.every((s) => s.lateAfterMinutes === 10 && s.roomId === 'r1'));
-  await assert.rejects(service.generateFromTimetable(ADMIN, 'missing'), { name: 'NotFoundError' });
+  await assert.rejects(service.updateSemesterSessions(ADMIN, 'missing'), { name: 'NotFoundError' });
 });
 
 test('saveTimetableSlot: a room or professor that is busy at that time is refused', async () => {
@@ -1095,7 +1132,6 @@ test('saveTimetableSlot: changing a slot moves its future generated sessions', a
   const saved = await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
   assert.equal(saved.roomName, 'A1');
   assert.equal(saved.courseCode, 'DEV101');
-  await service.generateFromTimetable(ADMIN, 'sem1');
 
   await service.saveTimetableSlot(ADMIN, saved.id, null, slotInput({ weekday: 1, roomId: 'r2' }));
   const dates = [...repository.sessions.values()].map((s) => `${TimetableSessionFactory.dayKey(s.date)} ${s.roomId}`);
@@ -1105,7 +1141,6 @@ test('saveTimetableSlot: changing a slot moves its future generated sessions', a
 test('deleteTimetableSlot: removes future SCHEDULED sessions, keeps sessions that took place', async () => {
   const { service, repository } = timetableService();
   const saved = await service.saveTimetableSlot(ADMIN, null, 'sem1', slotInput());
-  await service.generateFromTimetable(ADMIN, 'sem1');
   const [first] = [...repository.sessions.values()];
   repository.sessions.set(first.id, { ...first, status: SessionStatus.CLOSED });
 
@@ -1153,7 +1188,6 @@ test('saveTimetableSlot: the same lesson for another group joins the existing on
   const { service, repository } = timetableService();
   const lesson = slotInput({ courseId: 'k3', groupIds: ['g1'] });
   const first = await service.saveTimetableSlot(ADMIN, null, 'sem1', lesson);
-  await service.generateFromTimetable(ADMIN, 'sem1');
 
   const joined = await service.saveTimetableSlot(ADMIN, null, 'sem1', { ...lesson, groupIds: ['g1', 'g2'] });
   assert.equal(joined.id, first.id);
@@ -1190,7 +1224,6 @@ test('saveTimetableSlot: changing the groups of a lesson changes its future sess
   const { service } = timetableService();
   const lesson = slotInput({ courseId: 'k3', groupIds: ['g1', 'g2'] });
   const { id } = await service.saveTimetableSlot(ADMIN, null, 'sem1', lesson);
-  await service.generateFromTimetable(ADMIN, 'sem1');
   await service.saveTimetableSlot(ADMIN, id, null, { ...lesson, groupIds: ['g3'] });
   const sessions = await service.listSessions({ from: SEMESTER.startDate, to: SEMESTER.endDate });
   assert.deepEqual(sessions.map(names), [['G3'], ['G3']]);
@@ -1505,7 +1538,7 @@ test('course rules: listed for the professor, saved by them or an admin, audited
   });
   repository.securities.get('k1').security = null;
   assert.deepEqual(await service.getCourseSecurities('p1'), [
-    { courseId: 'k1', courseCode: 'DEV101', courseName: 'Lënda testuese', level: 'STANDARD', overrides: {}, lateAfterMinutes: 15, locationRequired: false },
+    { courseId: 'k1', courseCode: 'DEV101', courseName: 'Lënda testuese', level: 'STANDARD', overrides: {}, lateAfterMinutes: 15, locationRequired: false, maxAbsences: 3, absenceLimit: 'COURSE', ownMaxAbsences: null },
   ]);
   assert.deepEqual(await service.getCourseSecurities('p2'), []);
 

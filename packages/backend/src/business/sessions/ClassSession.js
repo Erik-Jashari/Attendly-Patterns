@@ -64,6 +64,8 @@ export class ClassSession {
    * @param {import('./SecurityPolicyFactory.js').SecurityPolicy | null} [data.security] the settings the
    *   session was opened with; null before it opens
    * @param {Date | null} [data.secondCheckAt] when the surprise second check starts (or started)
+   * @param {{date: Date, weekday: number, startTime: string, endTime: string, roomName: string} | null} [data.movedFrom]
+   *   the lesson's normal time, only for a moved session and only in the admin's list
    */
   constructor({
     id,
@@ -87,6 +89,7 @@ export class ClassSession {
     enrolledCount = null,
     security = null,
     secondCheckAt = null,
+    movedFrom = null,
   }) {
     if (!STATES[status]) throw new RangeError(`Unknown session status: ${status}`);
     this.id = id;
@@ -110,6 +113,7 @@ export class ClassSession {
     this.enrolledCount = enrolledCount;
     this.security = security;
     this.secondCheckAt = secondCheckAt;
+    this.movedFrom = movedFrom;
     Object.freeze(this);
   }
 
@@ -118,7 +122,7 @@ export class ClassSession {
    * The data layer may not import business classes, so the conversion happens here.
    * If the record includes its course ({ code, name }), room (with its location) or groups, they are kept.
    */
-  static fromRecord({ course, room, groups, ...row }) {
+  static fromRecord({ course, room, groups, timetableSlot: slot, ...row }) {
     const location = room?.location;
     return new ClassSession({
       id: row.id,
@@ -153,6 +157,10 @@ export class ClassSession {
       courseName: course?.name ?? null,
       security: row.security ? Object.freeze({ ...row.security }) : null,
       secondCheckAt: row.secondCheckAt ?? null,
+      movedFrom:
+        row.moveId && slot
+          ? { date: row.originalDate, weekday: slot.weekday, startTime: slot.startTime, endTime: slot.endTime, roomName: slot.room.name }
+          : null,
     });
   }
 

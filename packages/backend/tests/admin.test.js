@@ -347,9 +347,34 @@ describe('CampusAdminService', () => {
       updateRoom: async (id, data) => ({ id, ...data }),
       findSemesterByName: async () => null,
       createSemester: async (data) => ({ id: 's1', ...data }),
+      findSemester: async (id) => (id === 's1' ? SEMESTER : null),
+      updateSemester: async (id, data) => {
+        calls.push('save');
+        return { id, ...data };
+      },
     };
-    return { service: new CampusAdminService({ campus, audit: log }), log };
+    const calls = []; // what happens when a semester is saved, in order
+    const sessions = {
+      clash: false,
+      checkSemesterCalendar: async () => {
+        calls.push('check');
+        if (sessions.clash) throw new InvalidStateError('Salla A1 është e zënë.');
+      },
+      updateSemesterSessions: async () => {
+        calls.push('update');
+        return { created: 4, removed: 0 };
+      },
+    };
+    return { service: new CampusAdminService({ campus, sessions, audit: log }), log, sessions, calls };
   }
+  const SEMESTER = {
+    id: 's1',
+    name: 'S',
+    startDate: new Date('2026-10-01T00:00:00Z'),
+    endDate: new Date('2027-01-31T00:00:00Z'),
+    teachingWeeks: 15,
+    holidays: [new Date('2026-12-25T00:00:00Z')],
+  };
   const { service } = campusAdmin();
 
   test('a location needs both coordinates or none, and a radius of 10 to 1000 m', async () => {
@@ -391,5 +416,31 @@ describe('CampusAdminService', () => {
     await assert.rejects(service.saveSemester(admin, null, { ...base, holidays: ['2027-03-01'] }), InvalidInputError);
     const semester = await service.saveSemester(admin, null, { ...base, holidays: ['2026-12-25', '2026-12-25'] });
     assert.equal(semester.holidays.length, 1);
+  });
+
+  test('a semester has 12 teaching weeks unless the admin says otherwise, and they fit in it', async () => {
+    const base = { name: 'S', startDate: '2026-10-01', endDate: '2027-01-31' };
+    assert.equal((await service.saveSemester(admin, null, base)).teachingWeeks, 12);
+    assert.equal((await service.saveSemester(admin, null, { ...base, teachingWeeks: 15 })).teachingWeeks, 15);
+    await assert.rejects(service.saveSemester(admin, null, { ...base, teachingWeeks: 0 }), InvalidInputError);
+    await assert.rejects(service.saveSemester(admin, null, { ...base, endDate: '2026-11-30' }), InvalidInputError);
+  });
+
+  test('changing the start, weeks or holidays of a semester updates its sessions; a new name does not', async () => {
+    const same = { name: 'S', startDate: '2026-10-01', endDate: '2027-01-31', holidays: ['2026-12-25'] }; // 15 weeks kept
+    for (const change of [{ startDate: '2026-10-05' }, { teachingWeeks: 14 }, { holidays: [] }]) {
+      const s = campusAdmin();
+      const saved = await s.service.saveSemester(admin, 's1', { ...same, ...change });
+      assert.deepEqual(s.calls, ['check', 'save', 'update']);
+      assert.deepEqual(saved.sessions, { created: 4, removed: 0 });
+    }
+    const renamed = campusAdmin();
+    await renamed.service.saveSemester(admin, 's1', { ...same, name: 'Tjetër' });
+    assert.deepEqual(renamed.calls, ['save']);
+
+    const clash = campusAdmin();
+    clash.sessions.clash = true;
+    await assert.rejects(clash.service.saveSemester(admin, 's1', { ...same, holidays: [] }), InvalidStateError);
+    assert.deepEqual(clash.calls, ['check']); // nothing is saved
   });
 });

@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react';
 import { adminApi, formatDay, isoDay } from './admin-api.js';
 import './admin.css';
 
-const EMPTY = { name: '', startDate: '', endDate: '', holidays: '' };
+const EMPTY = { name: '', startDate: '', endDate: '', teachingWeeks: 12, holidays: '' };
 
-/** Semesters: their dates decide which sessions the timetable generates; holidays are skipped. */
+/** Semesters: their dates decide which sessions the timetable has; changing them changes the future sessions. */
 export default function AdminSemestersPage() {
   const [semesters, setSemesters] = useState([]);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState(null);
+  const [message, setMessage] = useState(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -25,6 +26,7 @@ export default function AdminSemestersPage() {
 
   function edit(semester) {
     setError(null);
+    setMessage(null);
     setEditing(semester ?? 'new');
     setForm(
       semester
@@ -32,6 +34,7 @@ export default function AdminSemestersPage() {
             name: semester.name,
             startDate: isoDay(semester.startDate),
             endDate: isoDay(semester.endDate),
+            teachingWeeks: semester.teachingWeeks,
             holidays: semester.holidays.map(isoDay).join('\n'),
           }
         : EMPTY,
@@ -44,12 +47,15 @@ export default function AdminSemestersPage() {
     event.preventDefault();
     setError(null);
     try {
-      await adminApi.saveSemester(editing === 'new' ? null : editing.id, {
+      const { sessions } = await adminApi.saveSemester(editing === 'new' ? null : editing.id, {
         name: form.name,
         startDate: form.startDate,
         endDate: form.endDate,
+        teachingWeeks: Number(form.teachingWeeks),
         holidays: form.holidays.split(/[\s,;]+/).filter(Boolean),
       });
+      const changed = sessions.created + sessions.removed > 0;
+      setMessage(`Semestri u ruajt.${changed ? ` Orari u përditësua: ${sessions.created} seanca të reja, ${sessions.removed} të hequra.` : ''}`);
       setEditing(null);
       setReload((n) => n + 1);
     } catch (err) {
@@ -91,6 +97,14 @@ export default function AdminSemestersPage() {
             Mbaron
             <input type="date" required value={form.endDate} onChange={set('endDate')} />
           </label>
+          <label>
+            Javë mësimi
+            <input type="number" required min="1" max="53" value={form.teachingWeeks} onChange={set('teachingWeeks')} />
+          </label>
+          <p className="admin-wide muted">
+            Seancat krijohen për kaq javë nga fillimi. Semestri mund të mbarojë më vonë, për provimet. Kur ndryshoni datat, javët ose
+            pushimet, seancat e ardhshme përditësohen vetë.
+          </p>
           <label className="admin-wide">
             Pushimet (VVVV-MM-DD, një për rresht)
             <textarea rows={3} value={form.holidays} onChange={set('holidays')} placeholder="2026-12-25" />
@@ -104,6 +118,7 @@ export default function AdminSemestersPage() {
         </form>
       )}
       {error && <p className="alert alert-error">{error}</p>}
+      {message && <p className="alert alert-ok">{message}</p>}
 
       <div className="table-wrap">
         <table className="admin-table">
@@ -123,6 +138,7 @@ export default function AdminSemestersPage() {
                 </td>
                 <td>
                   {formatDay(semester.startDate)} – {formatDay(semester.endDate)}
+                  <div className="muted admin-sub">{semester.teachingWeeks} javë mësimi</div>
                   {semester.holidays.length > 0 && (
                     <div className="muted admin-sub">Pushime: {semester.holidays.map(formatDay).join(', ')}</div>
                   )}

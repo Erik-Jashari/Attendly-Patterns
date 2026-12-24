@@ -7,7 +7,7 @@ import { SessionsSchemas } from './SessionsController.js';
 /**
  * Connects the /api/sessions URLs to SessionsController.
  * Professors run their own sessions (open, close, QR, extend); the admin plans them
- * (timetable, generation, one-off sessions). Cancelling is allowed to both.
+ * (timetable, moved lessons, one-off sessions). Cancelling is allowed to both.
  * Students have no route here: a student must never get the QR code without being in the room.
  */
 export class SessionsRoutes {
@@ -29,9 +29,9 @@ export class SessionsRoutes {
 
     router.get('/timetable', admin, validateQuery(SessionsSchemas.timetableQuery), controller.listTimetable);
     router.post('/timetable', admin, validateBody(SessionsSchemas.slot), controller.createSlot);
-    router.post('/timetable/generate', admin, validateBody(SessionsSchemas.generate), controller.generate);
     router.put('/timetable/:slotId', admin, validateBody(SessionsSchemas.slot), controller.updateSlot);
     router.delete('/timetable/:slotId', admin, controller.deleteSlot);
+    router.post('/timetable/:slotId/move', admin, validateBody(SessionsSchemas.move), controller.moveSlot);
 
     router.get('/', admin, validateQuery(SessionsSchemas.list), controller.list);
     router.post('/', admin, validateBody(SessionsSchemas.create), controller.create);

@@ -8,7 +8,8 @@ const groupView = (group) =>
 
 /**
  * Only class of the reports module that talks to the database (DDD 8.2 R, Tabela 8-3).
- * It only READS the shared concepts Course, Enrollment, User and StudyGroup; it writes nothing.
+ * It READS the shared concepts Course, Enrollment, User and StudyGroup; the only thing it writes is
+ * Enrollment.overLimitNotifiedAt.
  * Attendance records and sessions are NOT read here: ReportsService gets them through
  * IAttendanceService and ISessionsService (rule R2/R3 of the architecture).
  */
@@ -22,12 +23,12 @@ export class ReportsRepository {
 
   /**
    * @param {string} courseId
-   * @returns {Promise<{ id: string, code: string, name: string, maxAbsences: number } | null>}
+   * @returns {Promise<{ id: string, code: string, name: string } | null>}
    */
   findCourse(courseId) {
     return this.#db.course.findUnique({
       where: { id: courseId },
-      select: { id: true, code: true, name: true, maxAbsences: true },
+      select: { id: true, code: true, name: true },
     });
   }
 
@@ -100,21 +101,45 @@ export class ReportsRepository {
   /**
    * The courses of the student's overview (FR-13), in one query.
    * @param {string[]} ids
-   * @returns {Promise<{ id: string, code: string, name: string, maxAbsences: number }[]>}
+   * @returns {Promise<{ id: string, code: string, name: string }[]>}
    */
   findCoursesByIds(ids) {
     if (ids.length === 0) return Promise.resolve([]);
     return this.#db.course.findMany({
       where: { id: { in: ids } },
-      select: { id: true, code: true, name: true, maxAbsences: true },
+      select: { id: true, code: true, name: true },
+    });
+  }
+
+  /** @returns {Promise<string | null>} */
+  async findHomeGroupId(studentId) {
+    const student = await this.#db.user.findUnique({ where: { id: studentId }, select: { homeGroupId: true } });
+    return student?.homeGroupId ?? null;
+  }
+
+  // ---------- "the professor was told that the student is over the limit" ----------
+
+  /** In one UPDATE, so two sessions that close together report a student once. @returns {Promise<boolean>} false = told before */
+  async claimOverLimitNotice(courseId, studentId, now) {
+    const { count } = await this.#db.enrollment.updateMany({
+      where: { courseId, studentId, overLimitNotifiedAt: null },
+      data: { overLimitNotifiedAt: now },
+    });
+    return count === 1;
+  }
+
+  async clearOverLimitNotices(courseId, studentIds) {
+    await this.#db.enrollment.updateMany({
+      where: { courseId, studentId: { in: studentIds }, overLimitNotifiedAt: { not: null } },
+      data: { overLimitNotifiedAt: null },
     });
   }
 
   /**
-   * Every course with its professors and the ids of its ACTIVE students, in one query,
+   * Every course with its professors and its ACTIVE students with their home groups, in one query,
    * ordered by code (the admin's university overview).
-   * @returns {Promise<{ id: string, code: string, name: string, maxAbsences: number,
-   *   professors: string[], studentIds: string[] }[]>}
+   * @returns {Promise<{ id: string, code: string, name: string,
+   *   professors: string[], students: { id: string, groupId: string | null }[] }[]>}
    */
   async findAllCoursesWithStudents() {
     const courses = await this.#db.course.findMany({
@@ -122,16 +147,15 @@ export class ReportsRepository {
         id: true,
         code: true,
         name: true,
-        maxAbsences: true,
         professors: { select: { firstName: true, lastName: true, staffType: true }, orderBy: { lastName: 'asc' } },
-        enrollments: { where: { status: 'ACTIVE' }, select: { studentId: true } },
+        enrollments: { where: { status: 'ACTIVE' }, select: { studentId: true, student: { select: { homeGroupId: true } } } },
       },
       orderBy: { code: 'asc' },
     });
     return courses.map(({ professors, enrollments, ...course }) => ({
       ...course,
       professors: professors.map(professorName),
-      studentIds: enrollments.map((e) => e.studentId),
+      students: enrollments.map(({ studentId, student }) => ({ id: studentId, groupId: student.homeGroupId })),
     }));
   }
 }

@@ -36,3 +36,21 @@ test('CourseTeaching: a professor who left the course is ignored, so the group i
   const teaching = make({ professorIds: ['p2'], lessons: [by('p1', 'g1')], sessions: [by('p1', 'g1')] });
   assert.deepEqual(teaching.professorsOf('g1'), ['p2']);
 });
+
+test('CourseTeaching: the absence limit is the one of the professor of the group', () => {
+  const lessons = [by('p1', 'g1'), by('p2', 'g2')];
+  const teaching = make({ lessons, maxAbsences: 3, ownLimits: { p2: null } });
+  assert.equal(teaching.maxAbsencesOf('g1'), 3);
+  assert.equal(teaching.maxAbsencesOf('g2'), null); // p2 has no limit
+  assert.equal(make({ lessons, maxAbsences: 3, ownLimits: { p1: 0 } }).maxAbsencesOf('g1'), 0);
+  assert.equal(make({ professorIds: [], lessons: [], maxAbsences: 3 }).maxAbsencesOf('g1'), 3);
+});
+
+test('CourseTeaching: with several people the professor counts, not the assistant; of professors the lowest limit', () => {
+  const lessons = [by('p1', 'g1'), by('p2', 'g1')];
+  const limits = { lessons, maxAbsences: 3 };
+  assert.equal(make({ ...limits, assistantIds: ['p2'], ownLimits: { p1: null } }).maxAbsencesOf('g1'), null);
+  assert.equal(make({ ...limits, assistantIds: ['p2'], ownLimits: { p2: 1 } }).maxAbsencesOf('g1'), 3);
+  assert.equal(make({ ...limits, ownLimits: { p2: 1 } }).maxAbsencesOf('g1'), 1);
+  assert.equal(make({ ...limits, ownLimits: { p1: null } }).maxAbsencesOf('g1'), 3);
+});

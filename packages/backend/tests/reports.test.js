@@ -60,8 +60,11 @@ test('limitStatus with maxAbsences = 3', () => {
   assert.equal(calc.limitStatus(4, 3), LimitStatus.OVER_LIMIT);
 });
 
-test('limitStatus with maxAbsences = 1: the first absence already warns', () => {
-  assert.equal(calc.limitStatus(0, 1), LimitStatus.WARNING);
+test('limitStatus with maxAbsences = 0 or 1: no absences is OK; without a limit everything is', () => {
+  assert.equal(calc.limitStatus(0, 0), LimitStatus.OK);
+  assert.equal(calc.limitStatus(1, 0), LimitStatus.OVER_LIMIT);
+  assert.equal(calc.limitStatus(50, null), LimitStatus.OK);
+  assert.equal(calc.limitStatus(0, 1), LimitStatus.OK);
   assert.equal(calc.limitStatus(1, 1), LimitStatus.WARNING);
   assert.equal(calc.limitStatus(2, 1), LimitStatus.OVER_LIMIT);
 });
@@ -115,6 +118,15 @@ test('ReportsRepository.findCoursesByIds does not query the database for an empt
 
 const day = (d) => new Date(`2026-12-${String(d).padStart(2, '0')}T00:00:00Z`);
 
+/** The part of ReportsRepository that remembers who was reported over the limit. */
+function overLimitNotices() {
+  const told = new Set();
+  return {
+    async claimOverLimitNotice(_courseId, studentId) { return !told.has(studentId) && Boolean(told.add(studentId)); },
+    async clearOverLimitNotices(_courseId, studentIds) { for (const id of studentIds) told.delete(id); },
+  };
+}
+
 function setupReports() {
   // Course k1 (max 2 absences), taught by p1; two active students.
   const sessions = new Map([
@@ -137,17 +149,20 @@ function setupReports() {
   const getSessionCalls = [];
   const repository = {
     maxAbsences: 2, // of k1; tests may change it
+    ownLimits: {}, // professor → own limit in k1, null = none
     async findCourse(id) {
-      if (id === 'k1') return { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: this.maxAbsences };
+      if (id === 'k1') return { id: 'k1', code: 'SE101', name: 'Software' };
       return null;
     },
+    async findHomeGroupId() { return null; },
+    ...overLimitNotices(),
     async findStudents(ids) { return (await this.findActiveStudents()).filter((s) => ids.includes(s.id)); },
     async findProfessors() { return []; },
     async findGroups() { return []; },
     async findAllCoursesWithStudents() {
       return [
-        { id: 'k2', code: 'DB201', name: 'Databaza', maxAbsences: 3, professors: [], studentIds: ['s1'] },
-        { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: this.maxAbsences, professors: ['Prof Dr'], studentIds: ['s1', 's2'] },
+        { id: 'k2', code: 'DB201', name: 'Databaza', professors: [], students: [{ id: 's1', groupId: null }] },
+        { id: 'k1', code: 'SE101', name: 'Software', professors: ['Prof Dr'], students: [{ id: 's1', groupId: null }, { id: 's2', groupId: null }] },
       ];
     },
     async teachesCourse(professorId) { return professorId === 'p1'; },
@@ -162,8 +177,8 @@ function setupReports() {
     },
     async findCoursesByIds(ids) {
       const all = [
-        { id: 'k1', code: 'SE101', name: 'Software', maxAbsences: 2 },
-        { id: 'k2', code: 'DB201', name: 'Databaza', maxAbsences: 3 },
+        { id: 'k1', code: 'SE101', name: 'Software' },
+        { id: 'k2', code: 'DB201', name: 'Databaza' },
       ];
       return all.filter((c) => ids.includes(c.id));
     },
@@ -183,7 +198,10 @@ function setupReports() {
   };
   const sessionsService = {
     async getSession(id) { getSessionCalls.push(id); return sessions.get(id); },
-    async getTeaching() { return new CourseTeaching({ professorIds: ['p1', 'p9'], lessons: [], sessions: [] }); },
+    async getTeaching(courseId) {
+      const limits = courseId === 'k2' ? { maxAbsences: 3 } : { maxAbsences: repository.maxAbsences, ownLimits: repository.ownLimits };
+      return new CourseTeaching({ professorIds: ['p1', 'p9'], lessons: [], sessions: [], ...limits });
+    },
   };
   const now = new Date('2026-12-13T12:00:00Z');
   const service = new ReportsService({ repository, attendance, sessions: sessionsService, now: () => now });
@@ -471,11 +489,18 @@ function setupGroups(change = () => {}) {
     },
     notCounted: [], // ids of records that AttendanceService.getRecords() leaves out by default
     maxAbsences: 3,
+    ownLimits: {}, // professor → own limit, null = none
   };
   change(data);
   const records = Object.entries(data.records).map(([id, r]) => ({ id, coveredWith: null, ...r }));
   const repository = {
-    async findCourse() { return { id: 'k1', code: 'DSS301', name: 'Dizajni', maxAbsences: data.maxAbsences }; },
+    async findCourse() { return { id: 'k1', code: 'DSS301', name: 'Dizajni' }; },
+    async findCoursesByIds() { return [await this.findCourse()]; },
+    async findHomeGroupId(id) { return data.students.find((s) => s.id === id).group.id; },
+    async findAllCoursesWithStudents() {
+      return [{ ...(await this.findCourse()), professors: [], students: data.students.map(({ id, group }) => ({ id, groupId: group.id })) }];
+    },
+    ...overLimitNotices(),
     async teachesCourse(professorId) { return ['p1', 'p2'].includes(professorId); },
     async findActiveStudents() { return data.students; },
     async findStudents(ids) { return data.students.filter((s) => ids.includes(s.id)); },
@@ -490,6 +515,7 @@ function setupGroups(change = () => {}) {
       async getRecords(_courseId, _from, _to, { all = false } = {}) {
         return records.filter((r) => all || !data.notCounted.includes(r.id));
       },
+      async getStudentRecords(studentId) { return records.filter((r) => r.studentId === studentId); },
     },
     sessions: {
       async getSession(id) { return data.sessions[id]; },
@@ -498,6 +524,8 @@ function setupGroups(change = () => {}) {
           professorIds: ['p1', 'p2'],
           lessons: [{ professorId: 'p1', groupIds: ['g1', 'g2', 'g10'] }, { professorId: 'p2', groupIds: ['g6'] }],
           sessions: [],
+          maxAbsences: data.maxAbsences,
+          ownLimits: data.ownLimits,
         });
       },
     },
@@ -666,12 +694,11 @@ test('getAtRiskStudents: only WARNING/OVER_LIMIT, over the limit first, then mos
     ['Arta Berisha', 3, -1, LimitStatus.OVER_LIMIT],
   ]);
 
-  // With a limit of 4, Arta (3) is WARNING; with 1, Blerim (0 absences) is WARNING too and comes after her.
+  // With a limit of 4, Arta (3) is WARNING; with 1, Blerim (0 absences) is still OK.
   repository.maxAbsences = 1;
   const strict = await service.getAtRiskStudents('k1', 'p1');
   assert.deepEqual(strict.students.map((s) => [s.studentId, s.limitStatus]), [
     ['s1', LimitStatus.OVER_LIMIT],
-    ['s2', LimitStatus.WARNING],
   ]);
   repository.maxAbsences = 4;
   assert.deepEqual((await service.getAtRiskStudents('k1', 'p1')).students.map((s) => s.limitStatus), [LimitStatus.WARNING]);
@@ -725,10 +752,64 @@ test('AbsenceLimitWarner: a student who just crossed the limit is told, and so a
 });
 
 test('AbsenceLimitWarner: further absences over the limit only warn the student', async () => {
-  const { warner, sent, repository } = setupWarner();
-  repository.maxAbsences = 1; // m = 3 = max + 2
+  const { warner, sent } = setupWarner();
   await warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
-  assert.deepEqual(sent.map((n) => n.userIds), [['s1']]);
+  await warner.onAbsencesRecorded({ sessionId: 'c4', courseId: 'k1', studentIds: ['s1'] });
+  assert.deepEqual(sent.map((n) => n.userIds), [['s1'], ['p1', 'p9'], ['s1']]);
+});
+
+test('AbsenceLimitWarner: a limit lowered far below the absences: the professors are told once, at the next one', async () => {
+  const { warner, sent, repository } = setupWarner();
+  const absence = () => warner.onAbsencesRecorded({ sessionId: 'c3', courseId: 'k1', studentIds: ['s1'] });
+  const toProfessors = () => sent.filter((n) => n.userIds.includes('p1')).length;
+  repository.maxAbsences = 9; // m = 3 → OK
+  await absence();
+  assert.equal(sent.length, 0);
+  repository.maxAbsences = 1; // m = 3 = limit + 2, so "limit + 1" was skipped
+  await absence();
+  await absence();
+  assert.equal(toProfessors(), 1);
+  // Under a higher limit and over it again: that is news once more.
+  repository.maxAbsences = 3;
+  await absence();
+  repository.maxAbsences = 2;
+  await absence();
+  assert.equal(toProfessors(), 2);
+});
+
+test('two professors share a course, one has no limit: only the students of the other one are warned', async () => {
+  const setup = () => setupGroups((data) => {
+    data.maxAbsences = 0; // Dea (p1) and Cen (p2) have one absence each
+    data.ownLimits = { p2: null };
+  });
+  const { warner, sent } = setupWarner(setup);
+  await warner.onAbsencesRecorded({ sessionId: 'c1', courseId: 'k1', studentIds: ['dea', 'cen'] });
+  assert.deepEqual(sent.map((n) => n.userIds), [['dea'], ['p1']]);
+
+  const { service } = setup();
+  const statuses = async (professorId) => (await reportOf(service, professorId)).students.map((s) => [s.fullName, s.absent, s.limitStatus]);
+  assert.deepEqual(await statuses('p2'), [['Cen C', 1, LimitStatus.OK]]); // still recorded and shown
+  assert.deepEqual((await statuses('p1')).filter(([, absent]) => absent > 0), [['Dea B', 1, LimitStatus.OVER_LIMIT]]);
+  assert.equal((await reportOf(service, 'p2')).studentsOverLimit, 0);
+
+  const atRisk = await service.getAtRiskStudents('k1', 'p2');
+  assert.deepEqual([atRisk.maxAbsences, atRisk.students], [null, []]);
+  assert.deepEqual((await service.getAtRiskStudents('k1', 'p1')).students.map((s) => [s.studentId, s.maxAbsences]), [['dea', 0]]);
+
+  const mine = async (id) => (await service.getStudentOverview(id)).map((c) => [c.unexcusedAbsences, c.maxAbsences, c.limitStatus]);
+  assert.deepEqual(await mine('cen'), [[1, null, LimitStatus.OK]]);
+  assert.deepEqual(await mine('dea'), [[1, 0, LimitStatus.OVER_LIMIT]]);
+  assert.equal((await service.getUniversityOverview()).courses[0].studentsOverLimit, 1);
+});
+
+test('each professor has an own limit: the number in the warning is the one of the student\'s professor', async () => {
+  const { warner, sent } = setupWarner(() => setupGroups((data) => { data.ownLimits = { p1: 0, p2: 1 }; }));
+  await warner.onAbsencesRecorded({ sessionId: 'c1', courseId: 'k1', studentIds: ['dea', 'cen'] });
+  const to = (id) => sent.find((n) => n.userIds.includes(id))?.body ?? null;
+  assert.match(to('dea'), /limiti është 0/);
+  assert.match(to('p1'), /\(limiti 0\)/);
+  assert.match(to('cen'), /keni arritur limitin \(1 mungesa/);
+  assert.equal(to('p2'), null);
 });
 
 test('AbsenceLimitWarner: WARNING says how many absences are left, or that the limit is reached', async () => {
@@ -775,12 +856,12 @@ test('ReportsRepository.findAllCoursesWithStudents: ACTIVE students only, names 
     course: {
       findMany: async (q) => {
         query = q;
-        return [{ id: 'k1', code: 'SE101', name: 'S', maxAbsences: 2, professors: [{ firstName: 'A', lastName: 'B' }], enrollments: [{ studentId: 's1' }] }];
+        return [{ id: 'k1', code: 'SE101', name: 'S', professors: [{ firstName: 'A', lastName: 'B' }], enrollments: [{ studentId: 's1', student: { homeGroupId: 'g1' } }] }];
       },
     },
   };
   assert.deepEqual(await new ReportsRepository(db).findAllCoursesWithStudents(), [
-    { id: 'k1', code: 'SE101', name: 'S', maxAbsences: 2, professors: ['A B'], studentIds: ['s1'] },
+    { id: 'k1', code: 'SE101', name: 'S', professors: ['A B'], students: [{ id: 's1', groupId: 'g1' }] },
   ]);
   assert.deepEqual(query.select.enrollments.where, { status: 'ACTIVE' });
 });

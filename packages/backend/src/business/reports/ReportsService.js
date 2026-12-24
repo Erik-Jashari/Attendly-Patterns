@@ -25,8 +25,10 @@ const RISK_ORDER = { [LimitStatus.OVER_LIMIT]: 0, [LimitStatus.WARNING]: 1 };
 
 /**
  * Applies the rules of the reports module (DDD 8.2, op-specs 9-2 to 9-4).
- * Only reads: attendance records come from IAttendanceService, sessions from ISessionsService,
- * courses and students from ReportsRepository. Nothing is stored; every report is computed on request.
+ * Reads: attendance records come from IAttendanceService, sessions from ISessionsService,
+ * courses and students from ReportsRepository. Every report is computed on request; the only thing stored is
+ * who was already reported over the limit (claimOverLimitNotices).
+ * The absence limit is the one of the professor of the student's group (CourseTeaching.maxAbsencesOf).
  * A professor's numbers cover the groups they teach in the course (ProfessorScope).
  */
 export class ReportsService extends IReportsService {
@@ -115,7 +117,7 @@ export class ReportsService extends IReportsService {
         excused: this.#calculator.countByStatus(periodRecords, AttendanceStatus.EXCUSED),
         attendanceRate: this.#calculator.attendanceRate(periodRecords),
         unexcusedAbsences: m,
-        limitStatus: this.#calculator.limitStatus(m, course.maxAbsences),
+        limitStatus: this.#calculator.limitStatus(m, teaching.maxAbsencesOf(student.group?.id)),
       });
     });
 
@@ -259,9 +261,14 @@ export class ReportsService extends IReportsService {
       byCourse.set(item.session.courseId, list);
     }
 
-    const courses = await this.#repository.findCoursesByIds([...byCourse.keys()]);
+    const [courses, groupId] = await Promise.all([
+      this.#repository.findCoursesByIds([...byCourse.keys()]),
+      this.#repository.findHomeGroupId(studentId),
+    ]);
+    const teachings = await Promise.all(courses.map(({ id }) => this.#sessions.getTeaching(id)));
     return courses
-      .map((course) => {
+      .map((course, index) => {
+        const maxAbsences = teachings[index].maxAbsencesOf(groupId);
         const items = byCourse.get(course.id);
         const m = this.#calculator.unexcusedAbsences(items.map(({ record }) => record));
         return new CourseAttendance({
@@ -277,8 +284,8 @@ export class ReportsService extends IReportsService {
             coveredWith: record.coveredWith ?? null, // followed with another group: which, with whom and when
           })),
           unexcusedAbsences: m,
-          maxAbsences: course.maxAbsences,
-          limitStatus: this.#calculator.limitStatus(m, course.maxAbsences),
+          maxAbsences,
+          limitStatus: this.#calculator.limitStatus(m, maxAbsences),
         });
       })
       .sort((a, b) => a.courseName.localeCompare(b.courseName, 'sq'));
@@ -347,11 +354,11 @@ export class ReportsService extends IReportsService {
 
   async getAtRiskStudents(courseId, professorId) {
     if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
-    const { course, scope } = await this.#scopeOf(courseId, professorId);
-    const students = await this.#standings(course, scope.students);
+    const { course, teaching, scope } = await this.#scopeOf(courseId, professorId);
+    const students = await this.#standings(course, scope.students, teaching);
     return {
       courseId: course.id,
-      maxAbsences: course.maxAbsences,
+      maxAbsences: teaching.limitOf(professorId), // each student also has the limit that counts for them
       students: students
         .filter((s) => s.limitStatus !== LimitStatus.OK)
         .sort(
@@ -397,9 +404,19 @@ export class ReportsService extends IReportsService {
     const wanted = new Set(studentIds);
     const students = (await this.#repository.findActiveStudents(courseId)).filter((s) => wanted.has(s.id));
     const teaching = await this.#sessions.getTeaching(courseId);
-    const professorIds = new Map(students.map((s) => [s.id, teaching.professorsOf(s.group?.id)]));
-    const standings = await this.#standings(course, students);
-    return { course, students: standings.map((s) => ({ ...s, professorIds: professorIds.get(s.studentId) })) };
+    const standings = await this.#standings(course, students, teaching);
+    // Somebody who set no limit does not want to hear about it, even if a colleague of the same group has one.
+    const professorsOf = ({ group }) => teaching.professorsOf(group?.id).filter((id) => teaching.limitOf(id) !== null);
+    return { course, students: standings.map((s) => ({ ...s, professorIds: professorsOf(s) })) };
+  }
+
+  async claimOverLimitNotices(courseId, { over, notOver }) {
+    if (notOver.length > 0) await this.#repository.clearOverLimitNotices(courseId, notOver);
+    const claimed = [];
+    for (const studentId of over) {
+      if (await this.#repository.claimOverLimitNotice(courseId, studentId, this.#now())) claimed.push(studentId);
+    }
+    return claimed;
   }
 
   async getUniversityOverview() {
@@ -412,10 +429,11 @@ export class ReportsService extends IReportsService {
       const closed = await this.#closedRecords(await this.#attendance.getRecords(course.id, MIN_DATE, now));
       const records = closed.map(({ record }) => record);
       allRecords.push(...records);
-      const statuses = course.studentIds.map((studentId) =>
+      const teaching = await this.#sessions.getTeaching(course.id);
+      const statuses = course.students.map(({ id, groupId }) =>
         this.#calculator.limitStatus(
-          this.#calculator.unexcusedAbsences(records.filter((r) => r.studentId === studentId)),
-          course.maxAbsences,
+          this.#calculator.unexcusedAbsences(records.filter((r) => r.studentId === id)),
+          teaching.maxAbsencesOf(groupId),
         ),
       );
       rows.push(
@@ -424,7 +442,7 @@ export class ReportsService extends IReportsService {
           courseCode: course.code,
           courseName: course.name,
           professors: course.professors,
-          students: course.studentIds.length,
+          students: course.students.length,
           closedSessions: new Set(closed.map(({ session }) => session.id)).size,
           attendanceRate: this.#calculator.attendanceRate(records),
           studentsWarning: statuses.filter((x) => x === LimitStatus.WARNING).length,
@@ -438,25 +456,27 @@ export class ReportsService extends IReportsService {
   /**
    * Each student's unexcused absences over every CLOSED session of the course up to now,
    * and the resulting LimitStatus. One getRecords() call for the whole course.
-   * @param {{ id: string, maxAbsences: number }} course
+   * @param {{ id: string }} course
    * @param {{ id: string, studentNumber: string | null, firstName: string, lastName: string }[]} students
+   * @param {import('../sessions/CourseTeaching.js').CourseTeaching} teaching
    */
-  async #standings(course, students) {
+  async #standings(course, students, teaching) {
     if (students.length === 0) return [];
     const closed = await this.#closedRecords(await this.#attendance.getRecords(course.id, MIN_DATE, this.#now()));
     return students.map((student) => {
       const m = this.#calculator.unexcusedAbsences(
         closed.filter(({ record }) => record.studentId === student.id).map(({ record }) => record),
       );
+      const maxAbsences = teaching.maxAbsencesOf(student.group?.id);
       return {
         studentId: student.id,
         studentNumber: student.studentNumber ?? '',
         fullName: `${student.firstName} ${student.lastName}`,
         group: student.group ?? null,
         unexcusedAbsences: m,
-        maxAbsences: course.maxAbsences,
-        remaining: course.maxAbsences - m,
-        limitStatus: this.#calculator.limitStatus(m, course.maxAbsences),
+        maxAbsences, // null = no limit
+        remaining: maxAbsences === null ? null : maxAbsences - m,
+        limitStatus: this.#calculator.limitStatus(m, maxAbsences),
       };
     });
   }

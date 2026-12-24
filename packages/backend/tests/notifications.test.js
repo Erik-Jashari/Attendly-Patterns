@@ -91,6 +91,30 @@ const CANCELLED = {
   cancelReason: 'Profesori është i sëmurë',
 };
 
+test('a moved lesson: the professor and the students of its groups get the old and the new time once', async () => {
+  const { service, repository } = setup();
+  const monday = (iso) => new Date(`${iso}T00:00:00Z`);
+  const move = {
+    courseId: 'k1',
+    courseCode: 'DEV101',
+    professorId: 'u3',
+    groupIds: ['g1'],
+    from: { weekday: 1, startTime: '10:00', endTime: '11:30', roomName: 'A1' },
+    to: { weekday: 5, startTime: '12:00', endTime: '13:30', roomName: 'B2' },
+    firstWeek: monday('2027-01-04'),
+    lastWeek: monday('2027-01-11'),
+  };
+  await service.onLessonMoved(move);
+  assert.deepEqual(repository.rows.map((r) => [r.userId, r.type, r.link]), [['u3', 'LESSON_MOVED', 'sessions'], ['u1', 'LESSON_MOVED', 'attendance']]);
+  assert.equal(
+    repository.rows[0].body,
+    'Koha e vjetër: E hënë 10:00–11:30, salla A1. Koha e re: E premte 12:00–13:30, salla B2. ' +
+      'Vlen nga 04.01.2027 deri më 17.01.2027; pastaj ora kthehet në kohën e zakonshme.',
+  );
+  await service.onLessonMoved({ ...move, lastWeek: null });
+  assert.match(repository.rows.at(-1).body, /deri në fund të semestrit/);
+});
+
 test('a cancelled session with groups → only the students of those groups', async () => {
   const { service, repository, emails } = setup();
   repository.enrolled = ['u1', 'u2', 'u3'];

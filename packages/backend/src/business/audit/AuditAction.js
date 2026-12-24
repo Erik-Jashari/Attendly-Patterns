@@ -52,7 +52,8 @@ export const AuditAction = Object.freeze({
   SESSION_EXTENDED: 'session.extend',
   TIMETABLE_SLOT_SAVED: 'session.timetable.save',
   TIMETABLE_SLOT_DELETED: 'session.timetable.delete',
-  TIMETABLE_GENERATED: 'session.timetable.generate',
+  TIMETABLE_SLOT_MOVED: 'session.timetable.move',
+  TIMETABLE_GENERATED: 'session.timetable.generate', // the sessions followed a change of the semester
   SECURITY_SAVED: 'session.security.save',
   SECOND_CHECK_STARTED: 'session.second_check',
   HEADCOUNT_SAVED: 'session.headcount',

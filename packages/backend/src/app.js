@@ -205,6 +205,8 @@ export function createApp() {
   const spotCheck = new SpotCheckService({ repository: attendanceRepository, attendance: attendanceService, sessions: sessionsService, audit });
   // Observer: the enrolled students are told when a session is cancelled.
   sessionsService.addSessionCancelledListener(notificationService);
+  // Observer: the professor and the students are told when a weekly lesson moves.
+  sessionsService.addLessonMovedListener(notificationService);
 
   // ---------- shared: admin area ----------
   const adminCampusRepository = new AdminCampusRepository();
@@ -228,7 +230,7 @@ export function createApp() {
     groupEnrollments,
     audit,
   });
-  const campusAdmin = new CampusAdminService({ campus: adminCampusRepository, audit });
+  const campusAdmin = new CampusAdminService({ campus: adminCampusRepository, sessions: sessionsService, audit });
   const structureAdmin = new StructureAdminService({ structure: structureRepository, campus: adminCampusRepository, audit });
 
   // reports only reads: attendance and sessions through their services (DDD 8.2 C4).

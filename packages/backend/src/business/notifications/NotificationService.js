@@ -1,12 +1,14 @@
-import { AppPage, NotificationType } from '@attendly/shared';
+import { AppPage, NotificationType, WEEKDAYS } from '@attendly/shared';
 import { NotFoundError } from '../../common/errors/domain-errors.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Tells users what happened: a notification in the app (the bell), and the same text by email
  * for users who keep email notifications on. Other areas call notify(); none writes the table.
  *
- * Also implements the sessions module's SessionCancelledListener (onSessionCancelled): the
- * session's students are told not to come. Registered in app.js.
+ * Also implements the sessions module's SessionCancelledListener (onSessionCancelled: the session's
+ * students are told not to come) and LessonMovedListener (onLessonMoved). Registered in app.js.
  */
 export class NotificationService {
   static #MAX_LIST = 50;
@@ -85,6 +87,29 @@ export class NotificationService {
         `${session.cancelReason ? ` Arsyeja: ${session.cancelReason}` : ''}`,
       link: AppPage.MY_ATTENDANCE,
     });
+  }
+
+  /**
+   * LessonMovedListener: the professor and the students of the lesson's groups get the old and the new time,
+   * once for the whole move.
+   * @param {import('../sessions/LessonMovedListener.js').LessonMoved} move
+   */
+  async onLessonMoved({ courseId, courseCode, professorId, groupIds, from, to, firstWeek, lastWeek }) {
+    const { formatDay } = NotificationService;
+    const time = ({ weekday, startTime, endTime, roomName }) =>
+      `${WEEKDAYS.find((day) => day.value === weekday).label} ${startTime}–${endTime}, salla ${roomName}`;
+    const sunday = lastWeek && new Date(lastWeek.getTime() + 6 * DAY_MS);
+    const period = sunday
+      ? `Vlen nga ${formatDay(firstWeek)} deri më ${formatDay(sunday)}; pastaj ora kthehet në kohën e zakonshme.`
+      : `Vlen nga ${formatDay(firstWeek)} deri në fund të semestrit.`;
+    const message = {
+      type: NotificationType.LESSON_MOVED,
+      title: `${courseCode}: ora u zhvendos`,
+      body: `Koha e vjetër: ${time(from)}. Koha e re: ${time(to)}. ${period}`,
+    };
+    const studentIds = await this.#repository.findEnrolledStudentIds(courseId, groupIds);
+    await this.notify([professorId], { ...message, link: AppPage.SESSIONS });
+    await this.notify(studentIds, { ...message, link: AppPage.MY_ATTENDANCE });
   }
 
   /** "19.12.2026" for a @db.Date value (UTC midnight of the local day). */

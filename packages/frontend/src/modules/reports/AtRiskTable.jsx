@@ -3,7 +3,7 @@ import { LIMIT_BADGE, LIMIT_TEXT } from './labels.js';
 /**
  * The course's students near or over the absence limit, most urgent first (the order comes
  * from the server). The state is always written out, never shown by colour alone.
- * @param {{ atRisk: { maxAbsences: number, students: Array<object> } }} props
+ * @param {{ atRisk: { students: Array<object> } }} props
  */
 export default function AtRiskTable({ atRisk }) {
   if (atRisk.students.length === 0) {
@@ -27,7 +27,7 @@ export default function AtRiskTable({ atRisk }) {
                 <div className="muted rp-small">{[s.studentNumber, s.group?.name].filter(Boolean).join(' · ')}</div>
               </td>
               <td>
-                {s.unexcusedAbsences} / {atRisk.maxAbsences}
+                {s.unexcusedAbsences} / {s.maxAbsences}
               </td>
               <td>
                 <span className={LIMIT_BADGE[s.limitStatus]}>{LIMIT_TEXT[s.limitStatus]}</span>

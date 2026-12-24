@@ -8,7 +8,7 @@ export class CourseAttendance {
    * @param {string} data.courseName
    * @param {object[]} data.records the student's records in the course, newest first
    * @param {number} data.unexcusedAbsences m
-   * @param {number} data.maxAbsences the course's limit
+   * @param {number | null} data.maxAbsences the limit of the student's professor; null = no limit
    * @param {import('@attendly/shared').LimitStatusValue} data.limitStatus
    */
   constructor({ courseId, courseName, records, unexcusedAbsences, maxAbsences, limitStatus }) {

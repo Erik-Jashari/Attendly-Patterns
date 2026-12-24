@@ -41,11 +41,13 @@ export class AttendanceCalculator {
   }
 
   /**
+   * A student without absences is always OK, also with a limit of 0 or 1.
    * @param {number} absences m, ≥ 0
-   * @param {number} maxAbsences the course's limit, ≥ 1
+   * @param {number | null} maxAbsences the limit of the student's professor, ≥ 0; null = no limit
    * @returns {import('@attendly/shared').LimitStatusValue}
    */
   limitStatus(absences, maxAbsences) {
+    if (maxAbsences === null || absences === 0) return LimitStatus.OK;
     if (absences > maxAbsences) return LimitStatus.OVER_LIMIT;
     if (absences >= maxAbsences - 1) return LimitStatus.WARNING;
     return LimitStatus.OK;

@@ -1,4 +1,4 @@
-import { SECURITY_LEVELS, SECURITY_SETTINGS } from '@attendly/shared';
+import { AbsenceLimitType, SECURITY_LEVELS, SECURITY_SETTINGS } from '@attendly/shared';
 import { useEffect, useState } from 'react';
 import './SecuritySettingsPage.css';
 import { getCourseSecurities, saveCourseSecurity } from './sessions-api.js';
@@ -15,7 +15,7 @@ const ALWAYS_ON = [
 const sameChanges = (a, b) =>
   Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => b[key] === value);
 
-/** The professor's scanning rules per course: a level, and under "Advanced" every single setting. */
+/** The professor's rules per course: a scanning level, under "Advanced" every single setting, and the absence limit. */
 export default function SecuritySettingsPage() {
   const [courses, setCourses] = useState(null);
   const [courseId, setCourseId] = useState(null);
@@ -65,11 +65,15 @@ export default function SecuritySettingsPage() {
 function CourseRules({ course, onSaved }) {
   const [level, setLevel] = useState(course.level);
   const [overrides, setOverrides] = useState(course.overrides);
+  const [limit, setLimit] = useState({ type: course.absenceLimit, own: course.ownMaxAbsences ?? course.maxAbsences });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
 
+  const ownMaxAbsences = limit.type === AbsenceLimitType.OWN ? Number(limit.own) : null;
+  const limitChanged = limit.type !== course.absenceLimit || ownMaxAbsences !== course.ownMaxAbsences;
+  const limitMissing = limit.type === AbsenceLimitType.OWN && limit.own === '';
   const custom = Object.keys(overrides).length > 0;
-  const changed = level !== course.level || !sameChanges(overrides, course.overrides);
+  const rulesChanged = level !== course.level || !sameChanges(overrides, course.overrides);
 
   /** Picking a level fills every switch. */
   function pickLevel(next) {
@@ -91,10 +95,13 @@ function CourseRules({ course, onSaved }) {
     setBusy(true);
     setMessage(null);
     try {
-      const saved = await saveCourseSecurity(course.courseId, { level, overrides });
+      const saved = await saveCourseSecurity(course.courseId, { level, overrides, absenceLimit: limit.type, ownMaxAbsences });
       onSaved(saved);
       setOverrides(saved.overrides);
-      setMessage({ ok: true, text: 'U ruajt. Vlen nga seanca e ardhshme që hapni.' });
+      setMessage({
+        ok: true,
+        text: rulesChanged ? 'U ruajt. Rregullat e skanimit vlejnë nga seanca e ardhshme që hapni.' : 'U ruajt. Limiti vlen që tani.',
+      });
     } catch (err) {
       setMessage({ ok: false, text: err.message });
     }
@@ -141,15 +148,56 @@ function CourseRules({ course, onSaved }) {
         <p className="muted sr-always">Gjithmonë aktive: {ALWAYS_ON.join(', ')}.</p>
       </details>
 
+      <AbsenceLimit
+        limit={limit}
+        courseMaxAbsences={course.maxAbsences}
+        onChange={(next) => {
+          setLimit(next);
+          setMessage(null);
+        }}
+      />
+
       {message && (
         <p role="status" className={`alert ${message.ok ? 'alert-ok' : 'alert-error'}`}>
           {message.text}
         </p>
       )}
-      <button type="button" disabled={busy || !changed} onClick={save}>
+      <button type="button" disabled={busy || limitMissing || !(rulesChanged || limitChanged)} onClick={save}>
         Ruaj
       </button>
     </>
+  );
+}
+
+/** Which limit counts for the students of the professor's groups; it says when they are warned. */
+function AbsenceLimit({ limit, courseMaxAbsences, onChange }) {
+  const option = (type, text) => (
+    <label className="sr-limit-option">
+      <input type="radio" name="absence-limit" checked={limit.type === type} onChange={() => onChange({ ...limit, type })} />
+      {text}
+    </label>
+  );
+  return (
+    <fieldset className="card sr-limit">
+      <legend>Limiti i mungesave</legend>
+      <p className="muted sr-help">Vlen që tani, për studentët e grupeve tuaja. Ndryshimi nuk dërgon njoftime vetvetiu.</p>
+      {option(AbsenceLimitType.COURSE, `Limiti i lëndës (${courseMaxAbsences})`)}
+      <div className="sr-limit-own">
+        {option(AbsenceLimitType.OWN, 'Limiti im')}
+        {limit.type === AbsenceLimitType.OWN && (
+          <input
+            type="number"
+            min="0"
+            max="100"
+            required
+            aria-label="Numri i mungesave të lejuara"
+            value={limit.own}
+            onChange={(e) => onChange({ ...limit, own: e.target.value })}
+          />
+        )}
+      </div>
+      {option(AbsenceLimitType.NONE, 'Pa limit: mungesat shënohen, por askush nuk paralajmërohet')}
+    </fieldset>
   );
 }
 

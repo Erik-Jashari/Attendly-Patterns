@@ -16,12 +16,23 @@ const GROUP_NAMES = Object.freeze({
   orderBy: { group: { name: 'asc' } },
 });
 
-/** The course's groups are for the clash check: a slot without groups is for all of them. */
+/** What LessonClashRules needs of a session; the course's groups are busy when the session has none of its own. */
+const CLASH_INCLUDE = Object.freeze({
+  course: { select: { code: true, groups: GROUP_NAMES } },
+  room: { select: { name: true } },
+  groups: GROUP_NAMES,
+});
+
+/** The course's groups are for the clash check: a slot without groups is for all of them. Moves: oldest first. */
 const SLOT_INCLUDE = Object.freeze({
   course: { select: { code: true, name: true, lateAfterMinutes: true, groups: GROUP_NAMES } },
   professor: { select: { firstName: true, lastName: true, title: true, staffType: true } },
   room: { select: { name: true, location: { select: { id: true, name: true } } } },
   groups: GROUP_NAMES,
+  moves: {
+    orderBy: { createdAt: 'asc' },
+    include: { room: { select: { name: true } }, _count: { select: { sessions: { where: { status: 'SCHEDULED' } } } } },
+  },
 });
 
 /**
@@ -65,12 +76,15 @@ export class SessionsRepository {
     });
   }
 
-  /** Sessions between two days (inclusive), optionally of one course. */
+  /** Sessions between two days (inclusive), optionally of one course; those of a lesson with its normal time. */
   findBetween({ courseId, from, to }) {
     return this.#db.classSession.findMany({
       where: { date: { gte: from, lte: to }, ...(courseId ? { courseId } : {}) },
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
-      include: SESSION_INCLUDE,
+      include: {
+        ...SESSION_INCLUDE,
+        timetableSlot: { select: { weekday: true, startTime: true, endTime: true, room: { select: { name: true } } } },
+      },
       take: 2000,
     });
   }
@@ -105,13 +119,14 @@ export class SessionsRepository {
 
   /** Every session of a day that takes a room (SCHEDULED or OPEN), with its groups and those of its course. */
   findActiveOnDate(date) {
+    return this.findActiveBetween(date, date);
+  }
+
+  /** The same for several days (inclusive). */
+  findActiveBetween(from, to) {
     return this.#db.classSession.findMany({
-      where: { date, status: { in: ['SCHEDULED', 'OPEN'] } },
-      include: {
-        course: { select: { code: true, groups: GROUP_NAMES } },
-        room: { select: { name: true } },
-        groups: GROUP_NAMES,
-      },
+      where: { date: { gte: from, lte: to }, status: { in: ['SCHEDULED', 'OPEN'] } },
+      include: CLASH_INCLUDE,
     });
   }
 
@@ -130,27 +145,48 @@ export class SessionsRepository {
     });
   }
 
-  /**
-   * Creates many sessions of timetable slots at once, each with its slot's groups; a session whose
-   * (timetableSlotId, originalDate) already exists is skipped.
-   * @returns {Promise<number>} how many were created
-   */
-  async createSessions(rows) {
-    if (rows.length === 0) return 0;
-    const groupsOfSlot = new Map(rows.map((row) => [row.timetableSlotId, row.groupIds]));
-    return this.#db.$transaction(async (tx) => {
-      const created = await tx.classSession.createManyAndReturn({
-        data: rows.map(({ groupIds: _groupIds, ...row }) => row),
-        skipDuplicates: true,
-        select: { id: true, timetableSlotId: true },
-      });
-      await tx.sessionGroup.createMany({
-        data: created.flatMap(({ id, timetableSlotId }) =>
-          groupsOfSlot.get(timetableSlotId).map((groupId) => ({ sessionId: id, groupId })),
-        ),
-      });
-      return created.length;
+  /** The sessions of some timetable slots whose normal day is `from` or later, whatever their status. */
+  findSessionsOfSlots(slotIds, from) {
+    return this.#db.classSession.findMany({
+      where: { timetableSlotId: { in: slotIds }, originalDate: { gte: from } },
+      include: { groups: { select: { group: { select: { id: true } } } } },
+      orderBy: { date: 'asc' },
     });
+  }
+
+  /**
+   * Changes the sessions of timetable slots, all or nothing. A session that is no longer SCHEDULED (opened
+   * a moment ago) is left alone, and one whose (timetableSlotId, originalDate) already exists is not created again.
+   * @param {{create: object[], update: object[], removeIds: string[]}} changes the new data of the sessions, with `groupIds`
+   * @returns {Promise<{created: number, changed: number, removed: number}>}
+   */
+  applyTimetable({ create, update, removeIds }) {
+    const groupsOfSlot = new Map(create.map((row) => [row.timetableSlotId, row.groupIds]));
+    return this.#db.$transaction(
+      async (tx) => {
+        const removed = await tx.classSession.deleteMany({ where: { id: { in: removeIds }, status: 'SCHEDULED' } });
+        let changed = 0;
+        for (const { id, groupIds, ...data } of update) {
+          const { count } = await tx.classSession.updateMany({ where: { id, status: 'SCHEDULED' }, data });
+          if (count === 0) continue;
+          changed++;
+          await tx.sessionGroup.deleteMany({ where: { sessionId: id, groupId: { notIn: groupIds } } });
+          await tx.sessionGroup.createMany({ data: groupIds.map((groupId) => ({ sessionId: id, groupId })), skipDuplicates: true });
+        }
+        const created = await tx.classSession.createManyAndReturn({
+          data: create.map(({ groupIds: _groupIds, ...row }) => row),
+          skipDuplicates: true,
+          select: { id: true, timetableSlotId: true },
+        });
+        await tx.sessionGroup.createMany({
+          data: created.flatMap(({ id, timetableSlotId }) =>
+            groupsOfSlot.get(timetableSlotId).map((groupId) => ({ sessionId: id, groupId })),
+          ),
+        });
+        return { created: created.length, changed, removed: removed.count };
+      },
+      { timeout: 30_000 }, // a whole semester at once can be some hundred sessions
+    );
   }
 
   /**
@@ -217,14 +253,18 @@ export class SessionsRepository {
    * The active professors of a course, and who has which groups in its weekly lessons and in its sessions
    * (without the cancelled ones).
    * @returns {Promise<{professorIds: string[], lessons: {professorId: string, groupIds: string[]}[],
-   *   sessions: {professorId: string, groupIds: string[]}[]} | null>}
+   *   sessions: {professorId: string, groupIds: string[]}[], assistantIds: string[], maxAbsences: number,
+   *   ownLimits: Record<string, number | null>} | null>} `maxAbsences` is the course's limit; `ownLimits` has
+   *   the professors who chose something else (null = no limit)
    */
   async findTeaching(courseId) {
     const lesson = { professorId: true, groups: { select: { groupId: true } } };
     const course = await this.#db.course.findUnique({
       where: { id: courseId },
       select: {
-        professors: { where: { isActive: true }, select: { id: true } },
+        maxAbsences: true,
+        security: { where: { absenceLimit: { not: 'COURSE' } }, select: { professorId: true, absenceLimit: true, ownMaxAbsences: true } },
+        professors: { where: { isActive: true }, select: { id: true, staffType: true } },
         timetable: { select: lesson },
         sessions: { where: { status: { not: 'CANCELLED' }, groups: { some: {} } }, select: lesson },
       },
@@ -235,6 +275,11 @@ export class SessionsRepository {
       professorIds: course.professors.map(({ id }) => id),
       lessons: course.timetable.map(withIds),
       sessions: course.sessions.map(withIds),
+      assistantIds: course.professors.filter(({ staffType }) => staffType === 'ASSISTANT').map(({ id }) => id),
+      maxAbsences: course.maxAbsences,
+      ownLimits: Object.fromEntries(
+        course.security.map(({ professorId, absenceLimit, ownMaxAbsences }) => [professorId, absenceLimit === 'OWN' ? ownMaxAbsences : null]),
+      ),
     };
   }
 
@@ -255,7 +300,8 @@ export class SessionsRepository {
         name: true,
         requireLocation: true,
         lateAfterMinutes: true,
-        security: { where: { professorId }, select: { level: true, overrides: true } },
+        maxAbsences: true,
+        security: { where: { professorId }, select: { level: true, overrides: true, absenceLimit: true, ownMaxAbsences: true } },
       },
     });
     return courses.map((course) => ({ ...course, security: course.security[0] ?? null }));
@@ -277,14 +323,14 @@ export class SessionsRepository {
     return course && { ...course, security: course.security[0] ?? null };
   }
 
-  /** Saves the same rules for each of the professors. */
-  saveCourseSecurity(courseId, professorIds, level, overrides) {
+  /** Saves the same rules for each of the professors; without a `limit` theirs stays as it is. */
+  saveCourseSecurity(courseId, professorIds, level, overrides, limit = {}) {
     return this.#db.$transaction(
       professorIds.map((professorId) =>
         this.#db.courseSecurity.upsert({
           where: { courseId_professorId: { courseId, professorId } },
-          create: { courseId, professorId, level, overrides },
-          update: { level, overrides },
+          create: { courseId, professorId, level, overrides, ...limit },
+          update: { level, overrides, ...limit },
         }),
       ),
     );
@@ -343,5 +389,18 @@ export class SessionsRepository {
 
   deleteSlot(id) {
     return this.#db.timetableSlot.delete({ where: { id } });
+  }
+
+  /** @param {{slotId, firstWeek, lastWeek, weekday, startTime, endTime, roomId}} data */
+  createMove(data) {
+    return this.#db.timetableMove.create({ data });
+  }
+
+  /** The moves for the rest of the semester stop before `week` (a Monday); those that start later disappear. */
+  async endOpenMoves(slotId, week, weekBefore) {
+    await this.#db.$transaction([
+      this.#db.timetableMove.deleteMany({ where: { slotId, lastWeek: null, firstWeek: { gte: week } } }),
+      this.#db.timetableMove.updateMany({ where: { slotId, lastWeek: null }, data: { lastWeek: weekBefore } }),
+    ]);
   }
 }

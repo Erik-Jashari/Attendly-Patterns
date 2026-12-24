@@ -59,8 +59,8 @@ export default function MyAttendancePage() {
           <article key={course.courseId} style={{ margin: '24px auto', maxWidth: 560 }}>
             <h3 style={{ marginBottom: 4 }}>{course.courseName}</h3>
             <p style={{ margin: 0 }}>
-              Mungesa të palejuara: <strong>{course.unexcusedAbsences}</strong> nga {course.maxAbsences} të
-              lejuara
+              Mungesa të palejuara: <strong>{course.unexcusedAbsences}</strong>
+              {course.maxAbsences === null ? ' (pa limit)' : ` nga ${course.maxAbsences} të lejuara`}
             </p>
             {warning && (
               <p role="alert" style={{ color: LIMIT_COLOR[course.limitStatus], fontWeight: 600 }}>

@@ -4,14 +4,15 @@ import { LimitStatus } from './LimitStatus.js';
 
 /**
  * Observer (design pattern): listens to the attendance module's "absences recorded" event and
- * warns the students who are now near or over the course's absence limit (FR-13, Phase 6).
+ * warns the students who are now near or over the absence limit of their professor (FR-13, Phase 6).
  * Registered in app.js with attendanceService.addAbsencesRecordedListener(...).
  *
  * Rules, checked after every new ABSENT record:
  *  - WARNING:    the student is told how many absences are left before the limit.
- *  - OVER_LIMIT: the student is told they are over the limit; the moment they first cross it
- *                (m = maxAbsences + 1), the professor of their home group is told as well.
- *  - OK:         nothing.
+ *  - OVER_LIMIT: the student is told they are over the limit; the first time, the professor of their
+ *                home group is told as well. Not at "limit + 1": a limit lowered below the absences a
+ *                student already has would skip that number.
+ *  - OK:         nothing. Also when the professor set no limit.
  * The numbers come from IReportsService, so the warning always agrees with the reports.
  */
 export class AbsenceLimitWarner extends AbsencesRecordedListener {
@@ -31,18 +32,23 @@ export class AbsenceLimitWarner extends AbsencesRecordedListener {
 
   async onAbsencesRecorded({ courseId, studentIds }) {
     const { course, students } = await this.#reports.getLimitStandings(courseId, studentIds);
+    const idsOf = (list) => list.map((student) => student.studentId);
+    const isOver = ({ limitStatus }) => limitStatus === LimitStatus.OVER_LIMIT;
+    const firstTime = await this.#reports.claimOverLimitNotices(courseId, {
+      over: idsOf(students.filter(isOver)),
+      notOver: idsOf(students.filter((student) => !isOver(student))),
+    });
     for (const student of students) {
       if (student.limitStatus === LimitStatus.OK) continue;
       await this.#notifications.notify([student.studentId], this.studentMessage(course, student));
-      if (student.limitStatus === LimitStatus.OVER_LIMIT && student.unexcusedAbsences === course.maxAbsences + 1) {
+      if (firstTime.includes(student.studentId)) {
         await this.#notifications.notify(student.professorIds, this.professorMessage(course, student));
       }
     }
   }
 
   /** The student's warning; the texts are Albanian like the rest of the interface. */
-  studentMessage(course, { unexcusedAbsences: m, limitStatus }) {
-    const max = course.maxAbsences;
+  studentMessage(course, { unexcusedAbsences: m, maxAbsences: max, limitStatus }) {
     const subject = `${course.code} ${course.name}`;
     if (limitStatus === LimitStatus.OVER_LIMIT) {
       return {
@@ -65,13 +71,13 @@ export class AbsenceLimitWarner extends AbsencesRecordedListener {
   }
 
   /** Told to the professor of the student's group once, when a student first goes over the limit. */
-  professorMessage(course, { fullName, studentNumber, group, unexcusedAbsences }) {
+  professorMessage(course, { fullName, studentNumber, group, unexcusedAbsences, maxAbsences }) {
     const details = [studentNumber, group?.name].filter(Boolean).join(', ');
     const who = details ? `${fullName} (${details})` : fullName;
     return {
       type: NotificationType.ABSENCE_LIMIT,
       title: 'Student mbi limitin e mungesave',
-      body: `${who} ka ${unexcusedAbsences} mungesa të paarsyetuara në ${course.code} ${course.name} (limiti ${course.maxAbsences}).`,
+      body: `${who} ka ${unexcusedAbsences} mungesa të paarsyetuara në ${course.code} ${course.name} (limiti ${maxAbsences}).`,
       link: AppPage.REPORTS,
     };
   }

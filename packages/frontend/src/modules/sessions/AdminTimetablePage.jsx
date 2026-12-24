@@ -4,6 +4,7 @@ import { adminApi, formatDateTime, formatDay } from '../../common/admin/admin-ap
 import '../../common/admin/admin.css';
 import './AdminTimetablePage.css';
 import LessonFields from './LessonFields.jsx';
+import MoveLessonForm from './MoveLessonForm.jsx';
 import { timetableApi } from './sessions-api.js';
 
 const EMPTY_LESSON = { locationId: '', roomId: '', groupIds: [], courseId: '', professorId: '' };
@@ -25,11 +26,21 @@ function localDay(plusDays = 0) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
+const weekdayLabel = (weekday) => WEEKDAYS.find((d) => d.value === weekday).label;
+
+/** "04.01.2027 – 10.01.2027": from the first Monday to the Sunday of the last week. */
+function movePeriod({ firstWeek, lastWeek }) {
+  if (!lastWeek) return `nga ${formatDay(firstWeek)} deri në fund`;
+  const sunday = new Date(lastWeek);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  return `${formatDay(firstWeek)} – ${formatDay(sunday.toISOString())}`;
+}
+
 const groupNames = ({ groups }) => groups.map((g) => g.name).join(', ') || 'Gjithë lënda';
 
 /**
  * The admin plans the semester: a weekly timetable (one slot = "DEV101, Monday 10:00–11:30, A1")
- * from which the server generates every session of the semester, skipping holidays.
+ * whose sessions the server keeps up to date by itself, skipping holidays. A lesson can move for some weeks.
  * Below: the sessions of the next two weeks, with cancel, and one-off make-up sessions.
  */
 export default function AdminTimetablePage() {
@@ -42,6 +53,7 @@ export default function AdminTimetablePage() {
   const [sessions, setSessions] = useState([]);
   const [editing, setEditing] = useState(null); // null | 'new' | slot
   const [slotForm, setSlotForm] = useState(EMPTY_SLOT);
+  const [moving, setMoving] = useState(null); // null | slot
   const [oneOff, setOneOff] = useState(null); // null | form
   const [message, setMessage] = useState(null);
   const [reload, setReload] = useState(0);
@@ -110,11 +122,13 @@ export default function AdminTimetablePage() {
   /** Closes the slot form too: its slot belongs to the previous semester. */
   function pickSemester(event) {
     setEditing(null);
+    setMoving(null);
     setSemesterId(event.target.value);
   }
 
   function editSlot(slot) {
     setOneOff(null);
+    setMoving(null);
     setEditing(slot ?? 'new');
     setSlotForm(slot ? { ...EMPTY_SLOT, ...slot, groupIds: slot.groups.map((g) => g.id) } : EMPTY_SLOT);
   }
@@ -128,7 +142,9 @@ export default function AdminTimetablePage() {
       (saved) => {
         if (editing !== 'new') return 'Ora u ndryshua, bashkë me seancat e saj të ardhshme.';
         // The same lesson was already there: the server added the groups to it.
-        return slots.some((s) => s.id === saved.id) ? `Kjo orë ekzistonte: tani është për ${groupNames(saved)}.` : 'Ora u shtua në orar.';
+        return slots.some((s) => s.id === saved.id)
+          ? `Kjo orë ekzistonte: tani është për ${groupNames(saved)}.`
+          : `Ora u shtua në orar, me ${saved.sessions.created} seanca. Pushimet u anashkaluan.`;
       },
     );
     if (ok) setEditing(null);
@@ -138,13 +154,6 @@ export default function AdminTimetablePage() {
     if (!window.confirm('Të fshihet kjo orë? Seancat e saj të ardhshme (të pahapura) fshihen gjithashtu.')) return;
     const ok = await act(() => timetableApi.remove(editing.id), (r) => `Ora u fshi (${r.removedSessions} seanca të ardhshme).`);
     if (ok) setEditing(null);
-  }
-
-  function generate() {
-    act(
-      () => timetableApi.generate(semesterId),
-      (r) => `U krijuan ${r.created} seanca${r.skipped ? ` (${r.skipped} ekzistonin tashmë)` : ''}. Pushimet u anashkaluan.`,
-    );
   }
 
   function cancel(session) {
@@ -178,19 +187,16 @@ export default function AdminTimetablePage() {
               ))}
             </select>
           </label>
-          <button type="button" className="btn-secondary" onClick={() => editSlot(null)} disabled={!semesterId}>
+          <button type="button" onClick={() => editSlot(null)} disabled={!semesterId}>
             Shto orë
-          </button>
-          <button type="button" onClick={generate} disabled={!semesterId || slots.length === 0}>
-            Gjenero seancat
           </button>
         </div>
       </div>
 
       {semester && (
         <p className="muted tt-hint">
-          {formatDay(semester.startDate)} – {formatDay(semester.endDate)}. Shtoni orët e javës, pastaj &quot;Gjenero seancat&quot; i
-          krijon seancat deri në fund të semestrit.
+          {formatDay(semester.startDate)} – {formatDay(semester.endDate)}, {semester.teachingWeeks} javë mësimi. Kur ruani një orë,
+          seancat e saj krijohen vetë për të gjitha javët e mësimit, pa pushimet.
         </p>
       )}
       {message && <p className={`alert ${message.ok ? 'alert-ok' : 'alert-error'}`}>{message.text}</p>}
@@ -228,15 +234,31 @@ export default function AdminTimetablePage() {
           <div className="admin-actions admin-wide">
             <button type="submit">Ruaj</button>
             {editing !== 'new' && (
-              <button type="button" className="btn-danger" onClick={deleteSlot}>
-                Fshi
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setMoving(editing);
+                    setEditing(null);
+                  }}
+                >
+                  Zhvendos për disa javë…
+                </button>
+                <button type="button" className="btn-danger" onClick={deleteSlot}>
+                  Fshi
+                </button>
+              </>
             )}
             <button type="button" className="btn-secondary" onClick={() => setEditing(null)}>
               Mbyll
             </button>
           </div>
         </form>
+      )}
+
+      {moving && (
+        <MoveLessonForm key={moving.id} slot={moving} rooms={rooms} today={localDay()} act={act} onClose={() => setMoving(null)} />
       )}
 
       {slots.length === 0 ? (
@@ -265,6 +287,12 @@ export default function AdminTimetablePage() {
                       Salla {slot.roomName} · {slot.locationName}
                     </span>
                     <span className="tt-slot-prof">{slot.professorName}</span>
+                    {slot.moves.map((move) => (
+                      <span key={move.id} className="tt-slot-move">
+                        <span className="badge badge-warn">E zhvendosur</span> {weekdayLabel(move.weekday)} {move.startTime}–
+                        {move.endTime}, salla {move.roomName} ({movePeriod(move)})
+                      </span>
+                    ))}
                   </button>
                 ))}
             </div>
@@ -279,6 +307,7 @@ export default function AdminTimetablePage() {
           className="btn-secondary"
           onClick={() => {
             setEditing(null);
+            setMoving(null);
             setOneOff({ ...EMPTY_LESSON, date: localDay(), startTime: '14:00', endTime: '15:30' });
           }}
         >
@@ -327,7 +356,7 @@ export default function AdminTimetablePage() {
             {sessions.length === 0 && (
               <tr>
                 <td colSpan={6} className="muted">
-                  Nuk ka seanca. Shtoni orë në orar dhe klikoni &quot;Gjenero seancat&quot;.
+                  Nuk ka seanca. Shtoni orë në orar: seancat e tyre krijohen vetë.
                 </td>
               </tr>
             )}
@@ -337,6 +366,12 @@ export default function AdminTimetablePage() {
                 <tr key={session.id}>
                   <td>
                     {formatDateTime(session.startTime)} – {formatDateTime(session.endTime).slice(-5)}
+                    {session.movedFrom && (
+                      <div className="muted admin-sub">
+                        <span className="badge badge-warn">E zhvendosur</span> Zakonisht: {weekdayLabel(session.movedFrom.weekday)}{' '}
+                        {session.movedFrom.startTime}–{session.movedFrom.endTime}, salla {session.movedFrom.roomName}
+                      </div>
+                    )}
                   </td>
                   <td>
                     <strong>{session.courseCode}</strong> {session.courseName}

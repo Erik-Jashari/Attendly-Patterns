@@ -74,6 +74,11 @@
 .tt-slot-prof {
   color: var(--muted);
 }
+.tt-slot-move {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
 
 /* ---------- upcoming sessions ---------- */
 .tt-upcoming-head h3 {

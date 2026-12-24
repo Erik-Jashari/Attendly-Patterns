@@ -20,6 +20,7 @@ export const AdminCampusSchemas = Object.freeze({
     name: z.string().trim().min(1, 'Emri është i detyrueshëm.').max(60),
     startDate: isoDay,
     endDate: isoDay,
+    teachingWeeks: z.number().int().min(1).max(53).optional(),
     holidays: z.array(isoDay).max(120).optional(),
   }),
   audit: z.object({

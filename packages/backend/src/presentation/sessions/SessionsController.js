@@ -1,4 +1,4 @@
-import { SecurityLevel } from '@attendly/shared';
+import { AbsenceLimitType, SecurityLevel } from '@attendly/shared';
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth/auth-guard.js';
 import { SessionEventStream } from './SessionEventStream.js';
@@ -26,10 +26,19 @@ export const SessionsSchemas = Object.freeze({
     endTime: hhmm,
     groupIds,
   }),
-  generate: z.object({ semesterId: id }),
+  move: z.object({
+    weekday: z.number().int().min(1).max(7),
+    startTime: hhmm,
+    endTime: hhmm,
+    roomId: id,
+    from: isoDay, // any day of the first week
+    weeks: z.number().int().min(1).max(53).nullable().default(null), // null = the rest of the semester
+  }),
   courseSecurity: z.object({
     level: z.enum(Object.values(SecurityLevel)),
     overrides: z.record(z.string(), z.union([z.boolean(), z.number(), z.string(), z.null()])).default({}),
+    absenceLimit: z.enum(Object.values(AbsenceLimitType)).optional(), // left out = stays as it is
+    ownMaxAbsences: z.number().int().min(0).max(100).nullish(), // only with OWN
   }),
 });
 
@@ -123,7 +132,7 @@ export class SessionsController {
     res.json(await this.#service.getCourseSecurities(AuthGuard.currentUser(req).id));
   };
 
-  /** PUT /api/sessions/security/:courseId { level, overrides } → 200 (professor of the course or admin) */
+  /** PUT /api/sessions/security/:courseId { level, overrides, absenceLimit?, ownMaxAbsences? } → 200 (professor of the course or admin) */
   saveSecurity = async (req, res) => {
     res.json(await this.#service.saveCourseSecurity(AuthGuard.actor(req), req.params.courseId, req.body));
   };
@@ -162,8 +171,8 @@ export class SessionsController {
     res.json(await this.#service.deleteTimetableSlot(AuthGuard.actor(req), req.params.slotId));
   };
 
-  /** POST /api/sessions/timetable/generate { semesterId } → 200 { created, skipped } */
-  generate = async (req, res) => {
-    res.json(await this.#service.generateFromTimetable(AuthGuard.actor(req), req.body.semesterId));
+  /** POST /api/sessions/timetable/:slotId/move { weekday, startTime, endTime, roomId, from, weeks } → 200 slot */
+  moveSlot = async (req, res) => {
+    res.json(await this.#service.moveTimetableSlot(AuthGuard.actor(req), req.params.slotId, req.body));
   };
 }

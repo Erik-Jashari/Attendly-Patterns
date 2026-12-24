@@ -89,7 +89,7 @@ A new **ADMIN** role manages everything that used to exist only in the seed scri
 
 ### Weekly timetable → sessions are generated, not typed in
 - The admin builds the semester's **weekly timetable**, e.g. "DEV101, Monday 10:00–11:30, room A1".
-- One click on **"Gjenero seancat"** creates every session of the semester from today on, **skipping holidays**. Clicking it again creates nothing twice.
+- Saving a lesson creates its sessions for every teaching week of the semester, **skipping holidays** (since Phase 10; before, one click on "Gjenero seancat" did it).
 - **Clashes are refused:** two lessons in the same room at the same time, or one professor in two places.
 - Changing a lesson in the timetable **moves its future sessions with it**. Deleting it removes only the future sessions; the ones that already took place are kept.
 - The admin can also add one-off **make-up sessions** outside the timetable.
@@ -288,7 +288,7 @@ At the top of the reports page, for the chosen course, over every closed session
 ### Early warnings about the absence limit
 - After **every new absence** (a session closes and the missing students become ABSENT, or the professor marks someone ABSENT by hand), the student's standing is checked:
   - **near the limit** (WARNING): the student is told how many absences are left, or that one more puts them over;
-  - **over the limit**: the student is told; **the first time** they cross it, the professor of their group is told too;
+  - **over the limit**: the student is told; **the first time**, the professor of their group is told too (remembered in `Enrollment.overLimitNotifiedAt`, forgotten when the student is no longer over at a later absence);
   - otherwise nothing is sent.
 - The warning arrives in the bell (and by email, if the student wants it) and opens "Prezenca ime". The numbers come from the reports module, so the warning always agrees with the reports.
 - **Observer:** the attendance module now announces new absences through the `AbsencesRecordedListener` interface and knows nothing about reports. `AbsenceLimitWarner` (reports) implements it and is registered in `app.js`. A failing listener is logged and never undoes the absences.
@@ -538,7 +538,7 @@ The rules are in `docs/attendly-professor-rules-prompt.md`.
 - **Assistants**: `User.staffType`. The role stays `PROFESSOR`, so the permissions are the same.
 - **Bans**: `CourseBan`, one row per course, professor and student. Lifting a ban deletes the row; the audit log keeps the history.
 - **Payment**: `User.paymentOverdue`, yes or no. Only the student and the admin may see it, so never return it to a professor.
-- **Teaching weeks**: `Semester.teachingWeeks`, 12 for a new semester. Generating still uses the end date until Part D.
+- **Teaching weeks**: `Semester.teachingWeeks`, 12 for a new semester. Existing semesters kept their full length.
 - **Moved lessons**: `TimetableMove` is the rule (which weeks, new day, time and room), and `ClassSession.moveId` marks each moved session.
 - **`ClassSession.originalDate`** is the lesson's normal day and stays the same when a session moves. A session is unique by lesson and original date. **Code that creates a session with a `timetableSlotId` must set it**, or the database cannot stop duplicates. `TimetableSessionFactory` does.
 - **Absence limits**: `CourseSecurity.absenceLimit` (`COURSE`, `OWN` with `ownMaxAbsences`, or `NONE`). `Enrollment.overLimitNotifiedAt` is for telling the professor only once.
@@ -551,6 +551,29 @@ The rules are in `docs/attendly-professor-rules-prompt.md`.
 - **Payment**: the admin marks a student in the user form, or many with a CSV of student numbers (`POST /api/admin/users/payment-marks`), which first shows how many will change. An unknown number stops the whole file.
 - The mark never refuses a scan. The student's page asks for it separately (`GET /api/attendance/payment`) after the scan is saved, and on "Prezenca ime". No answer to a professor contains it.
 - Classes: `BanRule`, `BanService`, `BanRepository`, `BanController`, `BanRoutes`; `BanControl`, `PaymentWarning`, `PaymentMarksPanel`, `StudentBans`.
+
+### Part D, piece 1: the automatic timetable
+- A semester has **teaching weeks** (12 by default), counted from its start date. 12 weeks are 84 days, so every weekday comes 12 times. Holidays are skipped and not made up for. The end date can be later, for the exams.
+- **Saving a lesson creates all its sessions**, changing or deleting it updates the future ones, and so does changing the start, end, weeks or holidays of the semester. "Gjenero seancat" and `POST /api/sessions/timetable/generate` are gone.
+- Sessions that were opened, closed or cancelled never change, and their week gets no second session. A changed session keeps its id. Nothing is created in the past.
+- **Clashes** are now also checked against the real sessions of each day, so against one-off and moved ones. If one day clashes, nothing is saved, and the message says what is there and when. A changed semester is checked before it is saved.
+- `TimetableUpdater` compares what `TimetableSessionFactory` plans with the sessions that exist, **by week**: a lesson takes place once in a week.
+
+### Part D, piece 2: moving a lesson
+- In "Orari", click a lesson and then **"Zhvendos për disa javë…"**: the new day, time and room, the first week, and 1 week, some weeks or the rest of the semester. Afterwards the lesson is back at its normal time by itself.
+- A session stays in its own week, because visits are matched by week. The move is refused if the room, the professor or a group is busy.
+- The professor and the students of the lesson's groups get **one notification** with the old and the new time (`LessonMovedListener` → `NotificationService`).
+- "Orari" shows "E zhvendosur" on the lesson with the new time, and on each moved session with its normal time.
+- In a week with several moves the newest counts. **Moving a lesson to its normal time undoes a move.** Changing the lesson's own day, time or room ends a move that has no end; temporary moves stay.
+- The day that counts for holidays is the new one: a session moved onto a holiday does not take place, and the admin sees how many.
+
+### Part D, piece 3: absence limits per professor
+- On "Rregullat e skanimit" a professor picks for each course: the course's limit, an own number, or **no limit**. It counts at once and sends nothing by itself.
+- **No limit**: absences are recorded and shown, but nobody is warned, and the student is near or over the limit nowhere.
+- `CourseTeaching.maxAbsencesOf(groupId)` is **the only place that decides which limit counts**: the one of the professor of the student's home group. Do not read `course.maxAbsences` for this. If a professor and an assistant teach the group, the professor's counts; of several professors, the lowest number. Reports, exports, the at-risk list, "Prezenca ime", the admin overview and `AbsenceLimitWarner` all use it.
+- The professor is told at the first absence over the limit, not exactly at "limit + 1", which a lowered limit can skip.
+- A student with no absences is never near the limit, also when it is 0 or 1.
+- Classes: `TimetableUpdater`, `LessonMovedListener`, `lesson-records.js`; `MoveLessonForm`.
 
 ---
 
@@ -565,9 +588,9 @@ The rules are in `docs/attendly-professor-rules-prompt.md`.
 | **Template Method** | `IdentityProvider.identify()` | The OpenID Connect steps are written once; providers only fill in their own checks |
 | **State** | `SessionState` and its 4 subclasses | The rules for what a session may do live in one place per status |
 | **State** | `JustificationState` → `PendingState`, `ApprovedState`, `RejectedState` | Only a pending justification can be decided, checked in one place |
-| **Factory** | `QrTokenFactory`, `TimetableSessionFactory` | One place knows how signed QR codes and generated sessions are made |
+| **Factory** | `QrTokenFactory`, `TimetableSessionFactory` | One place knows how signed QR codes and the sessions of a semester, also the moved ones, are made |
 | **Factory** | `SecurityPolicyFactory` | One place turns a level plus changed settings into the rules a session runs with, and decides what a professor may change |
-| **Observer** | `SessionClosedListener`, `SessionCancelledListener` | Sessions tells attendance (absences) and notifications (students of a cancelled session) without importing them |
+| **Observer** | `SessionClosedListener`, `SessionCancelledListener`, `LessonMovedListener` | Sessions tells attendance (absences) and notifications (a cancelled session, a moved lesson) without importing them |
 | **Observer** | `JustificationObserver` → `NotificationObserver` | Justifications tells others when a justification is submitted or decided; who listens is chosen in `app.js` |
 | **Observer** | `AbsencesRecordedListener` → `AbsenceLimitWarner` | Attendance announces new absences without knowing reports; reports warns students near or over the limit |
 | **Adapter** | `EmailSender` → `SmtpEmailSender`, `ConsoleEmailSender` | The app sends email the same way whatever the email service is; SMTP is switched on by `.env` |
@@ -639,8 +662,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Part B: `POST /api/sessions`, and `POST` and `PUT /api/sessions/timetable`, take `groupIds`. When the same lesson exists, `POST` answers with that one after adding the groups. `GET /api/reports/courses/:id` has only the professor's own groups in `students` (each with `group` and `visits`), and new `groups` and `guests`; `GET /api/justifications` has only the students of the professor's groups, with `student.homeGroup`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
-7. For the professor rules (run `npm run db:migrate` and `npm run db:generate` first) the seed adds `dev-assistant`, who holds JAVA301U; `dev-g2a`, banned by `dev-professor-2` in DSS301; `dev-g1a`, behind on payment; next Monday's DEV101 lesson moved to Tuesday 14:00 in B2; and no absence limit for `dev-professor-2` in DSS301. Today there is also DSS301 with `dev-professor` in D103, where `dev-g2a` may scan, and JAVA301U with the assistant.
-8. Hosted demo: the backend container now runs in Kosovo's time (`TZ` in `docker-compose.yml`). Before, lessons generated in Docker started an hour late; the seed corrects the test lessons already generated. On a public `PUBLIC_URL` the seed takes the passwords from `SEED_PASSWORDS`, refuses the README password and keeps the admin's 2FA (`docs/hosting.md`).
+7. For the professor rules (run `npm run db:migrate` and `npm run db:generate` first) the seed adds `dev-assistant`, who holds JAVA301U; `dev-g2a`, banned by `dev-professor-2` in DSS301; `dev-g1a`, behind on payment; next Monday's DEV101 lesson moved to Tuesday 14:00 in B2; and no absence limit for `dev-professor-2` in DSS301. The lessons get their sessions from the seed, from tomorrow to the end of the semester; it makes the future ones again each time and removes other moves of the test lessons. Today there is also DSS301 with `dev-professor` in D103, where `dev-g2a` may scan, and JAVA301U with the assistant.
+8. Hosted demo: the backend container now runs in Kosovo's time (`TZ` in `docker-compose.yml`). Before, lessons generated in Docker started an hour late; the seed corrects the test lessons. On a public `PUBLIC_URL` the seed takes the passwords from `SEED_PASSWORDS`, refuses the README password and keeps the admin's 2FA (`docs/hosting.md`).
 
 ## Known limitations
 
@@ -660,8 +683,10 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for locations whose GPS position is set (Peja and Prizren have none yet). It covers the whole campus, so **a student elsewhere on the campus passes it**; the other checks have to catch that. Phone GPS indoors is often off by 20–50 m, so the radius must be realistic.
 - The notice of a cancelled session goes to the students of its groups. Somebody without a home group who was enrolled by hand (repeating the course), or who planned to visit, gets none.
-- A one-off session is compared with the sessions that exist on that day, not with timetable lessons that are not generated yet. A new weekly lesson is compared with the timetable, not with one-off sessions.
-- A group added to one generated session as a one-off is lost when its weekly lesson is changed later, because the future sessions are generated again.
+- One clash on one day refuses a whole weekly lesson or move. The admin has to cancel or move that one session first.
+- A session whose time has passed cannot be moved, even if it was never opened: add a "Seancë e veçantë" instead.
+- A lesson of an older semester that never got sessions has none until it is saved again, or the dates of its semester change.
+- A group added to one session of a weekly lesson as a one-off, or an extension of a session before it opens, is lost when the lesson is changed or moved later. A change of the semester keeps them.
 - A student who changes group in the middle of a week keeps an absence from the old group: a scan with the new one is their own session, not a visit.
 - When a weekly lesson moves to another professor in the middle of the semester, the group's whole report and its waiting justifications move with it; the previous professor no longer sees them.
 - A professor who only stands in for a colleague has the students of that session in the "Sipas seancave" sheet, but not in the report: they belong to the colleague.

@@ -97,13 +97,25 @@ export class IReportsService {
 
   /**
    * The limit standing of the given students (only those with an ACTIVE enrollment) in a course.
-   * Each one has `professorIds`: who teaches their home group. Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
+   * Each one has `maxAbsences` (the limit of their professor, null = no limit) and `professorIds`: who
+   * teaches their home group, without those who set no limit. Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
    * @param {string} courseId
    * @param {string[]} studentIds
    * @returns {Promise<{ course: object, students: object[] }>}
    * @throws NotFoundError, InvalidInputError
    */
   getLimitStandings(courseId, studentIds) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * So that a professor hears about a student over the limit once, however the limit changes: remembers who
+   * was reported, and forgets those who are no longer over.
+   * @param {string} courseId
+   * @param {{over: string[], notOver: string[]}} studentIds
+   * @returns {Promise<string[]>} the students over the limit who were not reported before this call
+   */
+  claimOverLimitNotices(courseId, studentIds) {
     throw new Error('Not implemented');
   }
 

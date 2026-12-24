@@ -314,30 +314,48 @@ paths:
       summary: Add a weekly slot (admin)
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableSlotInput' } } } }
       responses:
-        '201': { description: 'Created, or the groups were added to the same lesson that already exists' }
+        '201': { description: 'Created with a session for every teaching week (`sessions` counts them), or the groups were added to the same lesson that already exists' }
         '409': { $ref: '#/components/responses/Error' }
   /api/sessions/timetable/{slotId}:
     parameters: [{ name: slotId, in: path, required: true, schema: { type: string } }]
     put:
       tags: [sessions]
-      summary: Change a slot (admin)
+      summary: Change a slot and its future scheduled sessions (admin)
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableSlotInput' } } } }
       responses:
         '200': { description: Changed }
+        '409': { $ref: '#/components/responses/Error' }
     delete:
       tags: [sessions]
-      summary: Remove a slot (admin)
+      summary: Remove a slot and its future scheduled sessions (admin)
       responses:
         '204': { description: Removed }
-  /api/sessions/timetable/generate:
+  /api/sessions/timetable/{slotId}/move:
+    parameters: [{ name: slotId, in: path, required: true, schema: { type: string } }]
     post:
       tags: [sessions]
-      summary: Create the semester's sessions from the timetable (skips holidays and existing ones)
+      summary: Move a lesson for some weeks or the rest of the semester (admin)
+      description: >-
+        Each session stays in its own week (Monday to Sunday). The professor and the students of the lesson's groups
+        get one notification. Moving a lesson to its normal time undoes an earlier move.
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [semesterId], properties: { semesterId: { type: string } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [weekday, startTime, endTime, roomId, from]
+              properties:
+                weekday: { type: integer, minimum: 1, maximum: 7, description: 1 = Monday }
+                startTime: { type: string, example: '12:00' }
+                endTime: { type: string, example: '13:30' }
+                roomId: { type: string }
+                from: { type: string, format: date, description: Any day of the first moved week }
+                weeks: { type: integer, minimum: 1, maximum: 53, nullable: true, description: Null or missing = the rest of the semester }
       responses:
-        '200': { description: How many were created / skipped }
+        '200': { description: 'The slot, with `movedSessions` and `onHolidays` (sessions that do not take place because the new day is a holiday)' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/sessions/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -409,14 +427,14 @@ paths:
   /api/sessions/security:
     get:
       tags: [sessions]
-      summary: The professor's courses with their scanning rules (level and changed settings)
+      summary: The professor's courses with their scanning rules (level and changed settings) and absence limit
       responses:
         '200': { description: One entry per course }
   /api/sessions/security/{courseId}:
     parameters: [{ name: courseId, in: path, required: true, schema: { type: string } }]
     put:
       tags: [sessions]
-      summary: Save a course's scanning rules (its professor or an admin); used from the next session
+      summary: Save a course's scanning rules, used from the next session, and the professor's absence limit (its professor or an admin)
       requestBody:
         required: true
         content:
@@ -427,6 +445,8 @@ paths:
               properties:
                 level: { type: string, enum: [RELAXED, STANDARD, STRICT] }
                 overrides: { type: object, description: Only the settings that differ from the level }
+                absenceLimit: { type: string, enum: [COURSE, OWN, NONE], description: Missing = stays as it is }
+                ownMaxAbsences: { type: integer, minimum: 0, maximum: 100, nullable: true, description: Only with OWN }
       responses:
         '200': { description: Saved }
         '400': { $ref: '#/components/responses/Error' }
@@ -1115,7 +1135,7 @@ paths:
     post: { tags: [admin], summary: Create a semester, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '201': { description: Semester } } }
   /api/admin/semesters/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
-    put: { tags: [admin], summary: Change a semester, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '200': { description: Semester } } }
+    put: { tags: [admin], summary: 'Change a semester; new dates, weeks or holidays also change its future sessions (`sessions` counts them)', requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SemesterInput' } } } }, responses: { '200': { description: Semester } } }
     delete: { tags: [admin], summary: Delete a semester (only if unused), responses: { '204': { description: Deleted } } }
   /api/admin/audit:
     get:
@@ -1268,4 +1288,5 @@ components:
         name: { type: string }
         startDate: { type: string, format: date }
         endDate: { type: string, format: date }
+        teachingWeeks: { type: integer, minimum: 1, maximum: 53, default: 12, description: Weeks with lessons from startDate; endDate can be later (exams) }
         holidays: { type: array, items: { type: string, format: date } }

@@ -4,8 +4,10 @@
 // SEED_PASSWORDS ("<id>=<password>" per line; "dev-others" is for every account without a line of its own).
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { slotData } from '../src/business/sessions/lesson-records.js';
 import { TimetableSessionFactory } from '../src/business/sessions/TimetableSessionFactory.js';
 import { Database } from '../src/common/database/prisma.client.js';
+import { SessionsRepository } from '../src/data/sessions/SessionsRepository.js';
 
 if (process.env.NODE_ENV === 'production') throw new Error('The seed is for development only.');
 
@@ -113,7 +115,7 @@ await upsert('user', person('dev-student-2', 'Test', 'Mungesa', 'STUDENT', stude
 // A third student, e.g. to try scanning from another student's phone.
 await upsert('user', person('dev-student-3', 'Test', 'Shoku', 'STUDENT', student(3)));
 
-// The current semester, with two holidays (no sessions are generated on them).
+// The current semester, with two holidays (no lessons on them).
 const semester = {
   id: 'dev-semester',
   name: '2026/27 Dimëror',
@@ -364,13 +366,14 @@ await groupSlot('dev-slot-dss-fri', 5, '10:00', '11:30', 'dev-room-f-d101', 'dev
 await groupSlot('dev-slot-java', 3, '10:00', '11:30', 'dev-room-d102', 'dev-java', 'dev-professor-2', ['G1a', 'G6a']);
 await groupSlot('dev-slot-java-ex', 3, '11:45', '12:30', 'dev-room-d102', 'dev-java-ex', 'dev-assistant', ['G1a', 'G6a']);
 
-// Sessions already generated from the lessons above follow them: the exercises now belong to the assistant, and
-// sessions generated while the server ran in UTC started an hour late.
-const generated = await db.classSession.findMany({
-  where: { timetableSlotId: { startsWith: 'dev-slot-' }, status: 'SCHEDULED', moveId: null, date: { gte: today } },
+// Sessions of these lessons that exist for today follow them: the exercises now belong to the assistant, and
+// sessions made while the server ran in UTC started an hour late. The later ones are made again at the end.
+const ofTheseLessons = { timetableSlotId: { startsWith: 'dev-slot-' }, status: 'SCHEDULED' };
+const lessonsToday = await db.classSession.findMany({
+  where: { ...ofTheseLessons, moveId: null, date: today },
   include: { timetableSlot: true },
 });
-for (const { id, date, timetableSlot } of generated) {
+for (const { id, date, timetableSlot } of lessonsToday) {
   await db.classSession.update({
     where: { id },
     data: {
@@ -462,14 +465,14 @@ const nextWeek = (dayOffset, hour = 0, minute = 0) =>
   new Date(mondayThisWeek.getFullYear(), mondayThisWeek.getMonth(), mondayThisWeek.getDate() + 7 + dayOffset, hour, minute);
 const utcDay = (date) => new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
 const nextMonday = utcDay(nextWeek(0));
-// The session may exist already, from an earlier seed or from "Gjenero seancat".
+// The session may exist already, from an earlier seed, and may have been opened or cancelled since.
 const replaced = { timetableSlotId: 'dev-slot-mon', originalDate: nextMonday };
 await db.justification.deleteMany({ where: { record: { session: replaced } } });
 await db.attendanceRecord.deleteMany({ where: { session: replaced } });
 await db.qrToken.deleteMany({ where: { session: replaced } });
 await db.classSession.deleteMany({ where: replaced });
-await db.timetableMove.deleteMany({ where: { slotId: 'dev-slot-mon' } });
-const move = await db.timetableMove.create({
+await db.timetableMove.deleteMany({ where: { slotId: { startsWith: 'dev-slot-' } } });
+await db.timetableMove.create({
   data: {
     slotId: 'dev-slot-mon',
     firstWeek: nextMonday,
@@ -480,25 +483,22 @@ const move = await db.timetableMove.create({
     roomId: 'dev-room-b2',
   },
 });
-await db.classSession.create({
-  data: {
-    ...replaced,
-    moveId: move.id,
-    courseId: course.id,
-    professorId: 'dev-professor',
-    roomId: 'dev-room-b2',
-    date: utcDay(nextWeek(1)),
-    startTime: nextWeek(1, 14),
-    endTime: nextWeek(1, 15, 30),
-    lateAfterMinutes: course.lateAfterMinutes,
-  },
-});
 
-// Start every test run with an empty bell.
+// The lessons get their sessions, as when the admin saves them, but from tomorrow on: today has its own ones above.
+const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+await db.classSession.deleteMany({ where: { ...ofTheseLessons, date: { gte: tomorrow } } });
+const sessionsRepository = new SessionsRepository(db);
+const lessons = (await sessionsRepository.findSlots(semester.id)).filter(({ id }) => id.startsWith('dev-slot-'));
+const planned = new TimetableSessionFactory().create(semester, lessons.map(slotData), tomorrow);
+const { created } = await sessionsRepository.applyTimetable({ create: planned, update: [], removeIds: [] });
+
+// Start every test run with an empty bell, and with no professor told about a student over the limit yet.
+await db.enrollment.updateMany({ where: { studentId: { startsWith: 'dev-' } }, data: { overLimitNotifiedAt: null } });
 await db.notification.deleteMany({ where: { userId: { startsWith: 'dev-' } } });
 
 await Database.disconnect();
 console.log(`Seeded: five sessions for today, one closed two days ago and ${historyIds.length} closed in the last weeks.`);
+console.log(`The timetable has ${created} sessions from tomorrow to the end of the semester.`);
 console.log(`Log in (password: ${passwords.size > 0 ? 'from SEED_PASSWORDS' : README_PASSWORD}) as`);
 console.log('dev-admin@attendly.test, dev-professor@attendly.test or dev-student@attendly.test.');
 console.log('With groups: dev-professor-2, dev-assistant, dev-g1a, dev-g6a, dev-g2a and dev-gfe (@attendly.test).');

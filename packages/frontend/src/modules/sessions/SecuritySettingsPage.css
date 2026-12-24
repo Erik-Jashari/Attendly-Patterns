@@ -90,6 +90,28 @@
   font-size: 13px;
 }
 
+.sr-limit {
+  margin: 0 0 16px;
+}
+.sr-limit legend {
+  padding: 0 6px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.sr-limit p {
+  margin: 0 0 8px;
+}
+.sr-limit-option,
+.sr-limit-own {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.sr-limit-own input[type='number'] {
+  width: 80px;
+}
+
 @media (max-width: 800px) {
   .sr-levels {
     grid-template-columns: 1fr;

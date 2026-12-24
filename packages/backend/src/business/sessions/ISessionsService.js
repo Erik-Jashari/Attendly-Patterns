@@ -139,18 +139,20 @@ export class ISessionsService {
 
   /**
    * @param {string} professorId
-   * @returns {Promise<object[]>} the professor's courses with their level and changed settings
+   * @returns {Promise<object[]>} the professor's courses with their level, changed settings and absence limit
    */
   getCourseSecurities(professorId) {
     throw new Error('Not implemented');
   }
 
   /**
-   * Saves a course's level and changed settings. They apply from the next session that opens.
+   * Saves a course's level and changed settings, which apply from the next session that opens, and the
+   * professor's absence limit, which counts at once and notifies nobody by itself.
    * @param {Actor} actor a professor of the course, or an admin
    * @param {string} courseId
-   * @param {{level: string, overrides?: object}} choice
-   * @returns {Promise<{courseId: string, level: string, overrides: object}>}
+   * @param {{level: string, overrides?: object, absenceLimit?: import('@attendly/shared').AbsenceLimitTypeValue,
+   *   ownMaxAbsences?: number | null}} choice without `absenceLimit` the limit stays as it is
+   * @returns {Promise<object>} what was saved, with `courseId`
    * @throws NotFoundError, ForbiddenError, InvalidInputError
    */
   saveCourseSecurity(actor, courseId, choice) {
@@ -215,8 +217,11 @@ export class ISessionsService {
   /**
    * Creates (slotId null) or changes a weekly slot. Refuses a slot that overlaps another slot in
    * the same room, of the same professor or of one of its groups. A new slot with the course, professor,
-   * room and time of an existing one adds its groups to that one. Future SCHEDULED sessions of a
-   * changed slot are generated again with the new day, time, room and groups.
+   * room and time of an existing one adds its groups to that one.
+   *
+   * The sessions follow at once: a new slot gets one for every teaching week, a changed one has its future
+   * SCHEDULED sessions changed. Nothing is saved if one of them clashes with a real session of its day.
+   * Temporary moves stay; a move for the rest of the semester ends when the day, time or room changes.
    * @param {Actor} actor
    * @param {string | null} slotId
    * @param {string} semesterId
@@ -240,14 +245,40 @@ export class ISessionsService {
   }
 
   /**
-   * Creates the sessions of the semester from its timetable, from today to the end of the
-   * semester, skipping holidays. Running it again creates only what is missing.
+   * Moves a weekly lesson to another day, time or room, for some weeks or the rest of the semester; after that
+   * it is back at its normal time by itself. Each session stays in its own week, because visits to other
+   * groups are matched by week. Moving it to its normal time undoes a move.
+   * @param {Actor} actor
+   * @param {string} slotId
+   * @param {{weekday: number, startTime: string, endTime: string, roomId: string, from: string, weeks: number | null}} data
+   *   `from` "YYYY-MM-DD", any day of the first week; `weeks` null = the rest of the semester
+   * @returns {Promise<object>} the slot, with `movedSessions` and `onHolidays` (how many fall on a holiday, so
+   *   they do not take place)
+   * @throws NotFoundError, InvalidInputError, InvalidStateError (a clash, or nothing to move)
+   */
+  moveTimetableSlot(actor, slotId, data) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Before the dates of a semester are saved: would the sessions they add clash with others?
+   * @param {{id: string, startDate: Date, endDate: Date, teachingWeeks: number, holidays: Date[]}} semester the new dates
+   * @returns {Promise<void>}
+   * @throws InvalidStateError
+   */
+  checkSemesterCalendar(semester) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * After the dates of a semester changed: creates the missing future sessions of its timetable and deletes
+   * the SCHEDULED ones that no longer fit. The others are not touched.
    * @param {Actor} actor
    * @param {string} semesterId
-   * @returns {Promise<{created: number, skipped: number}>}
+   * @returns {Promise<{created: number, removed: number}>}
    * @throws NotFoundError
    */
-  generateFromTimetable(actor, semesterId) {
+  updateSemesterSessions(actor, semesterId) {
     throw new Error('Not implemented');
   }
 
@@ -279,6 +310,15 @@ export class ISessionsService {
    * @throws InvalidInputError (null, or no onSessionCancelled method)
    */
   addSessionCancelledListener(listener) {
+    throw new Error('Not implemented');
+  }
+
+  /**
+   * Registers a listener that is notified of every weekly lesson the admin moves from now on.
+   * @param {import('./LessonMovedListener.js').LessonMovedListener} listener
+   * @throws InvalidInputError (null, or no onLessonMoved method)
+   */
+  addLessonMovedListener(listener) {
     throw new Error('Not implemented');
   }
 }

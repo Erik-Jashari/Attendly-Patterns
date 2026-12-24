@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import {
+  AbsenceLimitType,
   DEFAULT_SECURITY_LEVEL,
   SECOND_CHECK_MINUTES,
   ScanCode,
@@ -24,11 +25,15 @@ import { InvalidTokenError } from './InvalidTokenError.js';
 import { ISessionsService } from './ISessionsService.js';
 import { LessonClashRules } from './LessonClashRules.js';
 import { QrToken } from './QrToken.js';
+import { sessionLesson, slotLesson } from './lesson-records.js';
 import { SecurityPolicyFactory } from './SecurityPolicyFactory.js';
 import { TimetableSessionFactory } from './TimetableSessionFactory.js';
+import { TimetableUpdater } from './TimetableUpdater.js';
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEK_MS = 7 * DAY_MS;
+const MAX_OWN_ABSENCES = 100; // like the course's own limit
 
 /**
  * Applies the rules of the sessions module. Knows nothing about HTTP or Prisma: it talks to
@@ -45,7 +50,8 @@ export class SessionsService extends ISessionsService {
 
   #repository;
   #tokenFactory;
-  #sessionFactory;
+  /** Keeps the sessions equal to the weekly timetable. */
+  #timetable;
   #policyFactory;
   #clashRules = new LessonClashRules();
   #audit;
@@ -58,6 +64,7 @@ export class SessionsService extends ISessionsService {
   /** Observers (re-registered by app.js at every start). */
   #closedListeners = [];
   #cancelledListeners = [];
+  #movedListeners = [];
 
   /**
    * @param {object} deps
@@ -85,12 +92,12 @@ export class SessionsService extends ISessionsService {
     super();
     this.#repository = repository;
     this.#tokenFactory = tokenFactory;
-    this.#sessionFactory = sessionFactory;
     this.#policyFactory = policyFactory;
     this.#audit = audit;
     this.#events = events;
     this.#now = now;
     this.#random = random;
+    this.#timetable = new TimetableUpdater({ repository, factory: sessionFactory, clashRules: this.#clashRules, now });
   }
 
   // ---------- one session ----------
@@ -259,10 +266,13 @@ export class SessionsService extends ISessionsService {
       overrides: course.security?.overrides ?? {},
       lateAfterMinutes: course.lateAfterMinutes,
       locationRequired: course.requireLocation,
+      maxAbsences: course.maxAbsences,
+      absenceLimit: course.security?.absenceLimit ?? AbsenceLimitType.COURSE,
+      ownMaxAbsences: course.security?.ownMaxAbsences ?? null,
     }));
   }
 
-  async saveCourseSecurity(actor, courseId, { level, overrides = {} }) {
+  async saveCourseSecurity(actor, courseId, { level, overrides = {}, absenceLimit, ownMaxAbsences = null }) {
     const course = await this.#repository.findCourseSecurity(courseId, actor.id);
     if (!course) throw new NotFoundError('Lënda nuk u gjet.');
     if (actor.role !== UserRole.ADMIN && !course.professors.some((p) => p.id === actor.id)) {
@@ -270,11 +280,12 @@ export class SessionsService extends ISessionsService {
     }
     const clean = this.#policyFactory.cleanOverrides(level, overrides);
     if (course.requireLocation) delete clean.location; // the admin's rule; nothing to save
+    const limit = absenceLimitFields(absenceLimit, ownMaxAbsences);
     // Each professor has their own rules; what an admin saves goes to every professor of the course.
     const professorIds = actor.role === UserRole.ADMIN ? course.professors.map((p) => p.id) : [actor.id];
-    await this.#repository.saveCourseSecurity(courseId, professorIds, level, clean);
-    await this.#record(actor, AuditAction.SECURITY_SAVED, courseId, { course: course.code, level, ...clean }, 'Course');
-    return { courseId, level, overrides: clean };
+    await this.#repository.saveCourseSecurity(courseId, professorIds, level, clean, limit);
+    await this.#record(actor, AuditAction.SECURITY_SAVED, courseId, { course: course.code, level, ...clean, ...limit }, 'Course');
+    return { courseId, level, overrides: clean, ...limit };
   }
 
   // ---------- lists ----------
@@ -337,7 +348,7 @@ export class SessionsService extends ISessionsService {
   async listTimetable(semesterId) {
     if (!semesterId) throw new InvalidInputError('Zgjidhni semestrin.');
     const rows = await this.#repository.findSlots(semesterId);
-    return rows.map(slotView);
+    return rows.map((row) => this.#slotView(row));
   }
 
   async saveTimetableSlot(actor, slotId, semesterId, data) {
@@ -348,32 +359,95 @@ export class SessionsService extends ISessionsService {
     checkTimes(startTime, endTime);
     const existing = slotId ? await this.#repository.findSlot(slotId) : null;
     if (slotId && !existing) throw new NotFoundError('Ora e orarit nuk u gjet.');
-    const semester = slotId ? { id: existing.semesterId } : await this.#loadSemester(semesterId);
+    const semester = await this.#loadSemester(existing?.semesterId ?? semesterId);
 
     const course = await this.#loadCourseFor(courseId, professorId);
     if (course.semesterId !== semester.id) {
       throw new InvalidInputError(`Lënda ${course.code} nuk është në këtë semestër.`);
     }
-    await this.#loadRoom(roomId);
+    const room = await this.#loadRoom(roomId);
     const groups = chosenGroups(course, data.groupIds);
+    // A lesson moved for the rest of the semester has left its normal time; its sessions are compared below.
     const others = (await this.#repository.findSlotsOnWeekday(semester.id, weekday))
-      .filter((other) => other.id !== slotId)
+      .filter((other) => other.id !== slotId && !TimetableSessionFactory.isMovedForGood(other))
       .map(slotLesson);
     const [start, end] = [startTime, endTime].map((time) => TimetableSessionFactory.minutes(time));
     // Only a new lesson joins an existing one; changing a lesson into another one is a clash.
     const { same, added } = this.#fitIn({ courseId, professorId, roomId, start, end, groups }, others, { join: !slotId });
 
     const fields = { courseId, professorId, roomId, weekday, startTime, endTime };
-    const groupIds = [...(same?.groups ?? []), ...added].map((g) => g.id);
+    const allGroups = [...(same?.groups ?? []), ...added];
+    const groupIds = allGroups.map((g) => g.id);
     const changedId = slotId ?? same?.id;
+    const before = existing ?? (same && (await this.#repository.findSlot(same.id)));
+    // A new normal time takes over from a move that has no end; temporary moves stay.
+    const thisWeek = this.#timetable.thisMonday();
+    const endsMoves = Boolean(before) && !TimetableSessionFactory.isSameTime(before, fields);
+    const moves = (before?.moves ?? []).filter((move) => !endsMoves || move.lastWeek);
+    // First only compared, so that a clash saves nothing.
+    const planned = { ...fields, id: changedId ?? 'new', course, room, moves, groups: allGroups.map((group) => ({ group })) };
+    await this.#timetable.plan(semester, [planned]);
+
+    if (endsMoves) await this.#repository.endOpenMoves(changedId, thisWeek, new Date(thisWeek.getTime() - WEEK_MS));
     const slot = changedId
       ? await this.#repository.updateSlot(changedId, { ...fields, groupIds })
       : await this.#repository.createSlot({ ...fields, groupIds, semesterId: semester.id });
-    // A changed slot: its future sessions that were already generated change with it.
-    if (changedId) await this.#regenerateSlot(slot);
+    const sessions = await this.#timetable.apply(await this.#timetable.plan(semester, [slot]));
     const details = { course: course.code, ...fields, groups: slot.groups.map(({ group }) => group.name) };
     await this.#record(actor, AuditAction.TIMETABLE_SLOT_SAVED, slot.id, details);
-    return slotView(slot);
+    return { ...this.#slotView(slot), sessions };
+  }
+
+  async moveTimetableSlot(actor, slotId, { weekday, startTime, endTime, roomId, from, weeks = null }) {
+    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) {
+      throw new InvalidInputError('Dita e javës duhet të jetë 1 (e hënë) deri 7 (e diel).');
+    }
+    checkTimes(startTime, endTime);
+    if (weeks !== null && (!Number.isInteger(weeks) || weeks < 1)) {
+      throw new InvalidInputError('Numri i javëve duhet të jetë së paku 1.');
+    }
+    const firstWeek = TimetableSessionFactory.mondayOf(parseDay(from));
+    const lastWeek = weeks === null ? null : new Date(firstWeek.getTime() + (weeks - 1) * WEEK_MS);
+    if (firstWeek < this.#timetable.thisMonday()) throw new InvalidInputError('Java e zgjedhur ka kaluar.');
+    const slot = await this.#repository.findSlot(slotId);
+    if (!slot) throw new NotFoundError('Ora e orarit nuk u gjet.');
+    const semester = await this.#loadSemester(slot.semesterId);
+    const room = await this.#loadRoom(roomId);
+
+    const fields = { firstWeek, lastWeek, weekday, startTime, endTime, roomId };
+    const moved = { ...slot, moves: [...(slot.moves ?? []), { ...fields, id: 'new', room }] };
+    const plan = await this.#timetable.plan(semester, [moved], { weeks: { first: firstWeek, last: lastWeek } });
+    if (plan.tooLate.length > 0) throw new InvalidInputError('Koha e re e javës së parë ka kaluar. Zgjidhni një kohë më të vonë.');
+    const count = plan.update.length + plan.create.length;
+    if (count === 0) {
+      throw new InvalidStateError(
+        'Nuk u zhvendos asnjë seancë: ora është tashmë në këtë kohë, ose seancat e kësaj periudhe kanë kaluar, janë anuluar a bien në pushim.',
+      );
+    }
+    const old = TimetableSessionFactory.timeInWeek(slot, TimetableSessionFactory.mondayOf((plan.update[0] ?? plan.create[0]).date));
+    const { id } = await this.#repository.createMove({ slotId, ...fields });
+    const withMove = (session) => ({ ...session, moveId: session.moveId && id });
+    await this.#timetable.apply({ ...plan, create: plan.create.map(withMove), update: plan.update.map(withMove) });
+
+    const time = (lesson) => ({ weekday: lesson.weekday, startTime: lesson.startTime, endTime: lesson.endTime, roomName: lesson.room.name });
+    const change = { from: time(old), to: time({ ...fields, room }) };
+    await this.#record(actor, AuditAction.TIMETABLE_SLOT_MOVED, slotId, {
+      course: slot.course.code,
+      ...change,
+      firstWeek: TimetableSessionFactory.dayKey(firstWeek),
+      lastWeek: lastWeek && TimetableSessionFactory.dayKey(lastWeek),
+      sessions: count,
+    });
+    await this.#notify(this.#movedListeners, 'onLessonMoved', {
+      courseId: slot.courseId,
+      courseCode: slot.course.code,
+      professorId: slot.professorId,
+      groupIds: slot.groups.map(({ group }) => group.id),
+      ...change,
+      firstWeek,
+      lastWeek,
+    });
+    return { ...this.#slotView(await this.#repository.findSlot(slotId)), movedSessions: count, onHolidays: plan.remove.length };
   }
 
   async deleteTimetableSlot(actor, slotId) {
@@ -385,14 +459,19 @@ export class SessionsService extends ISessionsService {
     return { removedSessions };
   }
 
-  async generateFromTimetable(actor, semesterId) {
+  async checkSemesterCalendar(semester) {
+    await this.#timetable.plan(semester, await this.#repository.findSlots(semester.id), { keepExisting: true });
+  }
+
+  async updateSemesterSessions(actor, semesterId) {
     const semester = await this.#loadSemester(semesterId);
-    const slots = (await this.#repository.findSlots(semesterId)).map(slotData);
-    const sessions = this.#sessionFactory.create(semester, slots, this.#today());
-    const created = await this.#repository.createSessions(sessions);
-    const result = { created, skipped: sessions.length - created };
-    await this.#record(actor, AuditAction.TIMETABLE_GENERATED, semesterId, { semester: semester.name, ...result });
-    return result;
+    const slots = await this.#repository.findSlots(semesterId);
+    const { created, removed } = await this.#timetable.apply(await this.#timetable.plan(semester, slots, { keepExisting: true }));
+    if (created + removed > 0) {
+      const details = { semester: semester.name, created, removed };
+      await this.#record(actor, AuditAction.TIMETABLE_GENERATED, semesterId, details, 'Semester');
+    }
+    return { created, removed };
   }
 
   async getTeaching(courseId) {
@@ -409,6 +488,10 @@ export class SessionsService extends ISessionsService {
 
   addSessionCancelledListener(listener) {
     this.#addListener(this.#cancelledListeners, listener, 'onSessionCancelled');
+  }
+
+  addLessonMovedListener(listener) {
+    this.#addListener(this.#movedListeners, listener, 'onLessonMoved');
   }
 
   /**
@@ -531,13 +614,11 @@ export class SessionsService extends ISessionsService {
     return { same, added };
   }
 
-  /** Replaces the future SCHEDULED sessions of a changed slot, if any had been generated. */
-  async #regenerateSlot(slot) {
-    const today = this.#today();
-    const removed = await this.#repository.deleteScheduledOfSlot(slot.id, today);
-    if (removed === 0) return;
-    const semester = await this.#loadSemester(slot.semesterId);
-    await this.#repository.createSessions(this.#sessionFactory.create(semester, [slotData(slot)], today));
+  /** A slot record as the admin page shows it, with the moves that still have sessions. */
+  #slotView(slot) {
+    const thisWeek = this.#timetable.thisMonday();
+    const moves = (slot.moves ?? []).filter((move) => move._count.sessions > 0 && (!move.lastWeek || move.lastWeek >= thisWeek));
+    return slotView(slot, moves);
   }
 
   /** Today's calendar day as UTC midnight (how @db.Date columns are stored). */
@@ -643,51 +724,18 @@ function chosenGroups(course, groupIds = []) {
   return ofCourse.filter((group) => groupIds.includes(group.id));
 }
 
-/** What LessonClashRules needs of a record; a lesson for the whole course keeps all the course's groups busy. */
-function lessonOf(record, start, end, label) {
-  const wholeCourse = record.groups.length === 0;
-  return {
-    id: record.id,
-    courseId: record.courseId,
-    professorId: record.professorId,
-    roomId: record.roomId,
-    roomName: record.room.name,
-    start,
-    end,
-    label: `${label} (${record.course.code})`,
-    wholeCourse,
-    groups: (wholeCourse ? record.course.groups : record.groups).map(({ group }) => group),
-  };
+/** What a professor chose as absence limit of a course; nothing chosen changes nothing. @throws InvalidInputError */
+function absenceLimitFields(absenceLimit, ownMaxAbsences) {
+  if (absenceLimit === undefined) return {};
+  if (!Object.values(AbsenceLimitType).includes(absenceLimit)) throw new InvalidInputError('Limiti i mungesave nuk është i vlefshëm.');
+  if (absenceLimit !== AbsenceLimitType.OWN) return { absenceLimit, ownMaxAbsences: null };
+  if (!Number.isInteger(ownMaxAbsences) || ownMaxAbsences < 0 || ownMaxAbsences > MAX_OWN_ABSENCES) {
+    throw new InvalidInputError(`Limiti juaj i mungesave duhet të jetë 0–${MAX_OWN_ABSENCES}.`);
+  }
+  return { absenceLimit, ownMaxAbsences };
 }
 
-function slotLesson(slot) {
-  const [start, end] = [slot.startTime, slot.endTime].map((time) => TimetableSessionFactory.minutes(time));
-  return lessonOf(slot, start, end, `${slot.startTime}–${slot.endTime}`);
-}
-
-function sessionLesson(session) {
-  const { startTime, endTime } = session;
-  const label = [startTime, endTime].map((time) => TimetableSessionFactory.timeOf(time)).join('–');
-  return lessonOf(session, startTime.getTime(), endTime.getTime(), label);
-}
-
-/** A slot record as TimetableSessionFactory needs it. */
-function slotData(slot) {
-  return {
-    id: slot.id,
-    courseId: slot.courseId,
-    professorId: slot.professorId,
-    roomId: slot.roomId,
-    weekday: slot.weekday,
-    startTime: slot.startTime,
-    endTime: slot.endTime,
-    lateAfterMinutes: slot.course.lateAfterMinutes,
-    groupIds: slot.groups.map(({ group }) => group.id),
-  };
-}
-
-/** A slot record as the admin page shows it. */
-function slotView(slot) {
+function slotView(slot, moves) {
   const { professor } = slot;
   return {
     id: slot.id,
@@ -705,5 +753,14 @@ function slotView(slot) {
     weekday: slot.weekday,
     startTime: slot.startTime,
     endTime: slot.endTime,
+    moves: moves.map(({ id, firstWeek, lastWeek, weekday, startTime, endTime, room }) => ({
+      id,
+      firstWeek,
+      lastWeek,
+      weekday,
+      startTime,
+      endTime,
+      roomName: room.name,
+    })),
   };
 }

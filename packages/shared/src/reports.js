@@ -3,8 +3,8 @@
 /** @typedef {'OK' | 'WARNING' | 'OVER_LIMIT'} LimitStatusValue */
 
 /**
- * A student's standing against the course's absence limit (m = unexcused absences):
- *  - OK          m < maxAbsences − 1
+ * A student's standing against the absence limit of their professor (m = unexcused absences):
+ *  - OK          m < maxAbsences − 1, no absences at all, or no limit
  *  - WARNING     maxAbsences − 1 ≤ m ≤ maxAbsences
  *  - OVER_LIMIT  m > maxAbsences
  */
@@ -12,6 +12,15 @@ export const LimitStatus = Object.freeze({
   OK: 'OK',
   WARNING: 'WARNING',
   OVER_LIMIT: 'OVER_LIMIT',
+});
+
+/** @typedef {'COURSE' | 'OWN' | 'NONE'} AbsenceLimitTypeValue */
+
+/** The absence limit a professor chooses for each of their courses (the page with their scan rules). */
+export const AbsenceLimitType = Object.freeze({
+  COURSE: 'COURSE', // the course's number, set by the admin
+  OWN: 'OWN', // the professor's own number
+  NONE: 'NONE', // absences are recorded, but nobody is warned
 });
 
 /** Allowed export formats (FR-11). Each one is a ReportExporter registered in the backend's app.js. */

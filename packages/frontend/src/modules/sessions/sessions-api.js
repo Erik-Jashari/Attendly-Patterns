@@ -84,12 +84,12 @@ export function getSecondCheck(sessionId) {
   return request('GET', `/${id(sessionId)}/second-check`);
 }
 
-/** The professor's courses with their scanning rules. */
+/** The professor's courses with their scanning rules and absence limits. */
 export function getCourseSecurities() {
   return request('GET', '/security');
 }
 
-/** @param {{level: string, overrides: object}} choice */
+/** @param {{level: string, overrides: object, absenceLimit: string, ownMaxAbsences: number | null}} choice */
 export function saveCourseSecurity(courseId, choice) {
   return request('PUT', `/security/${id(courseId)}`, choice);
 }
@@ -100,8 +100,8 @@ export const timetableApi = {
   list: (semesterId) => request('GET', `/timetable?semesterId=${id(semesterId)}`),
   save: (slotId, body) => (slotId ? request('PUT', `/timetable/${id(slotId)}`, body) : request('POST', '/timetable', body)),
   remove: (slotId) => request('DELETE', `/timetable/${id(slotId)}`),
-  /** @returns {Promise<{created: number, skipped: number}>} */
-  generate: (semesterId) => request('POST', '/timetable/generate', { semesterId }),
+  /** @param {{weekday: number, startTime: string, endTime: string, roomId: string, from: string, weeks: number | null}} body */
+  move: (slotId, body) => request('POST', `/timetable/${id(slotId)}/move`, body),
   /** @returns {Promise<Session[]>} */
   sessions: ({ from, to, courseId }) =>
     request('GET', `/?from=${id(from)}&to=${id(to)}${courseId ? `&courseId=${id(courseId)}` : ''}`),
