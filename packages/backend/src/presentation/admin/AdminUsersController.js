@@ -13,8 +13,10 @@ const userFields = {
   studentNumber: optional(40),
   program: optional(120),
   yearOfStudy: z.number().int().min(1).max(6).nullish(),
+  homeGroupId: optional(64),
   title: optional(40),
   department: optional(120),
+  departmentId: optional(64),
 };
 
 export const AdminUserSchemas = Object.freeze({

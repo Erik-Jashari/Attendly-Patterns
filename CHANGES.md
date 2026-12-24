@@ -464,6 +464,12 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 - A group name is unique in one year at one location. Anything in use cannot be deleted.
 - Classes: `StructureAdminService`, `AdminStructureRepository`, `AdminStructureController`, `AdminDepartmentsPage`, `AdminGroupsPage`.
 
+### Part A, piece 2: courses and students in groups
+- **Courses** are assigned to groups. Ticking a year or a direction selects all its groups at once.
+- **"Krijo edhe lëndën e ushtrimeve"** also creates the exercise course (code + "U", name + "(ushtrime)"): the same groups, professors and settings, its own sessions and absences, and 0 credits because they belong to the lecture. Later the two are changed separately.
+- **Home group** of each student, in the user form and in the CSV (`grupi`; also `lokacioni` or `viti` when several groups have that name). It replaces the program and year typed as text. Professors get their department from the list.
+- **Enrollments follow the group**: changing a student's group or a course's groups updates them (`GroupEnrollmentService`). What an admin did by hand stays: a course added, or a student taken out of a course.
+
 ### Step 1: ready in the database, used by the next parts
 - Departments, years, directions and groups; groups on courses, lessons and sessions; the student's home group. A group may have no direction even when its year has some (GFE).
 - `COVERED`, a new attendance status: missed, but followed with another group in the same week. The record points to the visit (`coveredBy`), and a visit covers at most one session. It is not an absence, so counts of `ABSENT` need no change. Until Part A only the seed creates it.
@@ -554,7 +560,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Headcount and pairs: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `GET` and `PUT /api/reports/sessions/:id/headcount`, and `GET /api/reports/courses/:id/scan-pairs`.
    - Name check and exit scan: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `POST /api/attendance/sessions/:id/spot-check` and `POST /api/attendance/records/:id/spot-check`; an exit scan answers with `checkOut: true` and `leftAt`.
    - Locations and groups: run `npm run db:migrate` and `npm run db:generate`. New admin endpoints `/api/admin/locations` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`); a room takes `locationId` instead of `building` and GPS fields; a session has `location` and `groups`, and its `room` is only `{ id, name }`.
-   - Part A: new admin endpoints `/api/admin/departments`, `/years`, `/directions` and `/groups` (`POST`, `PUT /:id`, `DELETE /:id`; `GET` for departments and groups).
+   - Part A: new admin endpoints `/api/admin/departments`, `/years`, `/directions` and `/groups` (`POST`, `PUT /:id`, `DELETE /:id`; `GET` for departments and groups). Courses take `groupIds` and `withExercises`, users `homeGroupId` and `departmentId`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
 

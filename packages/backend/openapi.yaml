@@ -939,7 +939,7 @@ paths:
       responses: { '200': { description: '{ total, users[] }' } }
     post:
       tags: [admin]
-      summary: Create a user (optionally with a temporary password)
+      summary: Create a user (optionally with a temporary password). A student's `homeGroupId` enrolls them in the group's courses
       responses: { '201': { description: Created } }
   /api/admin/users/import:
     post:
@@ -950,12 +950,12 @@ paths:
         required: true
         content:
           text/csv:
-            example: "firstName,lastName,email,studentNumber,program,yearOfStudy\nAna,Krasniqi,ana@ubt-uni.net,220001,SHK,2"
+            example: "emri,mbiemri,email,numri i studentit,grupi,lokacioni\nAna,Krasniqi,ana@ubt-uni.net,220001,G1a,UBT Dukagjini"
       responses: { '200': { description: '{ created, errors[], credentials[] }' } }
   /api/admin/users/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get: { tags: [admin], summary: One user, responses: { '200': { description: User } } }
-    patch: { tags: [admin], summary: Change a user, responses: { '200': { description: User } } }
+    patch: { tags: [admin], summary: Change a user (a new `homeGroupId` changes the student's enrollments), responses: { '200': { description: User } } }
   /api/admin/users/{id}/activate:
     post: { tags: [admin], summary: Activate, parameters: [{ $ref: '#/components/parameters/id' }], responses: { '200': { description: User } } }
   /api/admin/users/{id}/deactivate:
@@ -976,11 +976,11 @@ paths:
       responses: { '200': { description: User } }
   /api/admin/courses:
     get: { tags: [admin], summary: Courses, responses: { '200': { description: Courses } } }
-    post: { tags: [admin], summary: Create a course, responses: { '201': { description: Course } } }
+    post: { tags: [admin], summary: Create a course for its `groupIds`; `withExercises` also creates the exercise course, responses: { '201': { description: Course } } }
   /api/admin/courses/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get: { tags: [admin], summary: One course, responses: { '200': { description: Course } } }
-    patch: { tags: [admin], summary: Change a course (maxAbsences, justificationDeadlineDays, …), responses: { '200': { description: Course } } }
+    patch: { tags: [admin], summary: 'Change a course (maxAbsences, justificationDeadlineDays, …); new `groupIds` change the enrollments', responses: { '200': { description: Course } } }
   /api/admin/courses/{id}/enrollments:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get: { tags: [admin], summary: Enrolled students, responses: { '200': { description: Students } } }

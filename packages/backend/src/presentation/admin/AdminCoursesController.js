@@ -13,10 +13,11 @@ const courseFields = {
   requireLocation: z.boolean().optional(),
   semesterId: z.string().max(64).nullish(), // the service checks that it exists
   professorIds: z.array(z.string().min(1)).max(20).optional(),
+  groupIds: z.array(z.string().min(1).max(64)).max(500).optional(),
 };
 
 export const AdminCourseSchemas = Object.freeze({
-  create: z.object(courseFields),
+  create: z.object({ ...courseFields, withExercises: z.boolean().optional() }),
   update: z.object(courseFields).partial(),
   enroll: z.object({ identifiers: z.array(z.string().max(254)).min(1).max(2000) }),
 });

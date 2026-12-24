@@ -110,6 +110,19 @@ export class AdminStructureRepository {
     });
   }
 
+  /** @returns {Promise<number>} how many of these groups exist */
+  countGroups(ids) {
+    return this.#db.studyGroup.count({ where: { id: { in: ids } } });
+  }
+
+  /** Every group with one of these names, whatever the case, with its location and year. */
+  findGroupsByNames(names) {
+    return this.#db.studyGroup.findMany({
+      where: { OR: names.map((name) => ({ name: { equals: name, mode: 'insensitive' } })) },
+      include: GROUP_INCLUDE,
+    });
+  }
+
   findGroup(id) {
     return this.#db.studyGroup.findUnique({ where: { id } });
   }

@@ -120,11 +120,14 @@ export default function EnrollmentsPanel({ course, onChanged }) {
             </tr>
           </thead>
           <tbody>
-            {enrollments.map(({ student, status }) => (
+            {enrollments.map(({ student, status, source }) => (
               <tr key={student.id}>
                 <td>
                   {student.firstName} {student.lastName}
-                  <div className="muted admin-sub">{student.email}</div>
+                  <div className="muted admin-sub">
+                    {student.email}
+                    {status === 'ACTIVE' && source === 'GROUP' && ' · nga grupi'}
+                  </div>
                 </td>
                 <td>{student.studentNumber ?? '—'}</td>
                 <td className="admin-end">

@@ -10,17 +10,20 @@ const COLUMNS = {
   studentNumber: ['studentNumber', 'student number', 'id', 'nr. studentit', 'numri i studentit', 'nrstudentit'],
   program: ['program', 'programi', 'drejtimi'],
   yearOfStudy: ['yearOfStudy', 'year', 'viti', 'viti i studimit'],
+  group: ['group', 'grupi'],
+  location: ['location', 'lokacioni'],
 };
 
 /**
  * Reads and checks a CSV of students (one row per student). It reports EVERY problem with its
  * line number, so the admin can fix the file in one go; nothing is saved here.
- * Required columns: emri, mbiemri, email, numri i studentit. Optional: programi, viti.
+ * Required columns: emri, mbiemri, email, numri i studentit. Optional: grupi, lokacioni, programi, viti.
+ * The group is returned by name: UserAdminService finds it.
  */
 export class StudentCsvImporter {
   /**
    * @param {string} text
-   * @returns {{students: {line: number, data: object}[], errors: {line: number, message: string}[]}}
+   * @returns {{students: {line: number, group: {name: string, location: string, year: number | null} | null, data: object}[], errors: {line: number, message: string}[]}}
    */
   read(text) {
     const rows = CsvTable.read(text, COLUMNS);
@@ -56,6 +59,7 @@ export class StudentCsvImporter {
       }
       students.push({
         line,
+        group: values.group ? { name: values.group, location: values.location ?? '', year } : null,
         data: {
           firstName: values.firstName,
           lastName: values.lastName,

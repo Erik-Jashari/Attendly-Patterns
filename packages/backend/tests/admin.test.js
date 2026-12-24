@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { CampusAdminService } from '../src/business/admin/CampusAdminService.js';
 import { CourseAdminService } from '../src/business/admin/CourseAdminService.js';
+import { GroupEnrollmentService } from '../src/business/admin/GroupEnrollmentService.js';
 import { StudentCsvImporter } from '../src/business/admin/StudentCsvImporter.js';
 import { UserAdminService } from '../src/business/admin/UserAdminService.js';
 import { ForbiddenError, InvalidInputError, InvalidStateError, NotFoundError } from '../src/common/errors/domain-errors.js';
@@ -42,7 +43,14 @@ describe('StudentCsvImporter', () => {
 
 // ---------- users ----------
 
+const GROUPS = [
+  { id: 'g1a', name: 'G1a', location: { name: 'UBT Dukagjini' }, studyYear: { number: 3 } },
+  { id: 'g1a-pe', name: 'G1a', location: { name: 'UBT Peja' }, studyYear: { number: 3 } },
+  { id: 'gfe', name: 'GFE', location: { name: 'UBT Ferizaj' }, studyYear: { number: 3 } },
+];
+
 function userAdmin({ existing = [] } = {}) {
+  const moved = [];
   const created = [];
   const revoked = [];
   const users = new Map([
@@ -55,7 +63,7 @@ function userAdmin({ existing = [] } = {}) {
     create: async (data) => ({ id: 'new', ...data }),
     createMany: async (rows) => {
       created.push(...rows);
-      return rows;
+      return rows.map((row) => ({ id: row.email, ...row }));
     },
     findById: async (id) => users.get(id) ?? null,
     update: async (id, data) => Object.assign(users.get(id), data),
@@ -68,7 +76,14 @@ function userAdmin({ existing = [] } = {}) {
   const devices = new Set(['s1']);
   const attendance = { resetDevice: async (id) => devices.delete(id) };
   const log = audit();
-  return { service: new UserAdminService({ users: repo, auth, audit: log, attendance }), created, revoked, log, devices };
+  const structure = {
+    findGroup: async (id) => GROUPS.find((g) => g.id === id) ?? null,
+    findDepartment: async (id) => (id === 'd1' ? { id } : null),
+    findGroupsByNames: async (names) => GROUPS.filter((g) => names.some((n) => n.toLowerCase() === g.name.toLowerCase())),
+  };
+  const groupEnrollments = { updateStudents: async (ids) => moved.push(...ids) };
+  const service = new UserAdminService({ users: repo, auth, audit: log, attendance, structure, groupEnrollments });
+  return { service, created, revoked, log, devices, moved };
 }
 
 describe('UserAdminService', () => {
@@ -110,6 +125,37 @@ describe('UserAdminService', () => {
     assert.equal(temporaryPassword.length, 12);
   });
 
+  test('home group: must exist, replaces the typed program and year, and updates the enrollments', async () => {
+    const { service, moved } = userAdmin();
+    await assert.rejects(service.update(admin, 's1', { homeGroupId: 'none' }), InvalidInputError);
+    assert.equal((await service.update(admin, 's1', { program: 'SHKI', yearOfStudy: 2 })).program, 'SHKI');
+    const student = await service.update(admin, 's1', { homeGroupId: 'g1a' });
+    assert.deepEqual([student.homeGroupId, student.program, student.yearOfStudy], ['g1a', null, null]);
+    assert.equal((await service.update(admin, 's1', { homeGroupId: null })).homeGroupId, null);
+    assert.deepEqual(moved, ['s1', 's1', 's1']);
+  });
+
+  test('a professor gets a department from the list and never a home group', async () => {
+    const { service, moved } = userAdmin();
+    await assert.rejects(service.update(admin, 'p1', { departmentId: 'none' }), InvalidInputError);
+    const professor = await service.update(admin, 'p1', { departmentId: 'd1', department: 'text', homeGroupId: 'g1a' });
+    assert.deepEqual([professor.departmentId, professor.department, professor.homeGroupId], ['d1', null, null]);
+    assert.deepEqual(moved, []);
+  });
+
+  test('import with groups: by name in any case; the location or year is needed when the name repeats', async () => {
+    const { service, created, moved } = userAdmin();
+    const header = 'emri,mbiemri,email,numri i studentit,grupi,lokacioni,viti\n';
+    const bad = await service.importStudents(admin, `${header}A,A,a@x.net,1,G1a,,\nB,B,b@x.net,2,G99,,\nC,C,c@x.net,3,GFE,UBT Peja,\n`);
+    assert.deepEqual([bad.created, bad.errors.map((e) => e.line)], [0, [2, 3, 4]]);
+    assert.match(bad.errors[0].message, /disa grupe G1a.*lokacioni/);
+    assert.match(bad.errors[2].message, /GFE \(UBT Peja\) nuk ekziston/);
+    const good = await service.importStudents(admin, `${header}A,A,a@x.net,1,g1a,ubt peja,\nB,B,b@x.net,2,GFE,,3\nC,C,c@x.net,3,,,2\n`);
+    assert.equal(good.created, 3);
+    assert.deepEqual(created.map((s) => [s.homeGroupId, s.yearOfStudy]), [['g1a-pe', null], ['gfe', null], [null, 2]]);
+    assert.deepEqual(moved, ['a@x.net', 'b@x.net']);
+  });
+
   test('deactivate logs the user out everywhere; an admin cannot deactivate themselves', async () => {
     const { service, revoked } = userAdmin();
     await service.setActive(admin, 's1', false);
@@ -136,14 +182,56 @@ describe('CourseAdminService', () => {
   ];
   function courseAdmin() {
     const enrolled = [];
+    const updated = [];
+    const saved = [];
     const repo = {
-      findById: async () => ({ id: 'c1', code: 'C1', name: 'C', credits: 6, maxAbsences: 3, semester: null }),
+      findByCode: async (code) => (code === 'OLDU' ? { id: 'old' } : null),
+      createAll: async (rows, professorIds, groupIds) => {
+        saved.push(...rows.map((row) => ({ ...row, groupIds })));
+        return rows.map((row) => ({ id: row.code, ...row }));
+      },
+      update: async (id, data) => ({ id, ...data }),
+      findById: async () => ({ id: 'c1', code: 'C1', name: 'C', credits: 6, maxAbsences: 3, semester: null, groups: [{ id: 'g1' }] }),
       findStudents: async ({ emails, studentNumbers }) =>
         students.filter((s) => emails.includes(s.email) || studentNumbers.includes(s.studentNumber)),
       enroll: async (courseId, ids) => enrolled.push(...ids),
     };
-    return { service: new CourseAdminService({ courses: repo, campus: {}, audit: audit() }), enrolled };
+    const service = new CourseAdminService({
+      courses: repo,
+      campus: {},
+      structure: { countGroups: async (ids) => ids.filter((id) => ['g1', 'g2'].includes(id)).length },
+      groupEnrollments: { updateCourse: async (id) => updated.push(id) },
+      audit: audit(),
+    });
+    return { service, enrolled, updated, saved };
   }
+  const java = { code: 'java', name: 'Entry to Java', credits: 6, maxAbsences: 3 };
+
+  test('the checkbox also creates the exercise course, with the same groups and no credits', async () => {
+    const { service, saved, updated } = courseAdmin();
+    await service.create(admin, { ...java, groupIds: ['g1', 'g2'], withExercises: true });
+    assert.deepEqual(saved.map((c) => [c.code, c.name, c.credits, c.groupIds]), [
+      ['JAVA', 'Entry to Java', 6, ['g1', 'g2']],
+      ['JAVAU', 'Entry to Java (ushtrime)', 0, ['g1', 'g2']],
+    ]);
+    assert.deepEqual(updated, ['JAVA', 'JAVAU']);
+  });
+
+  test('nothing is created when the exercise code is taken or a group does not exist', async () => {
+    const { service, saved } = courseAdmin();
+    await assert.rejects(service.create(admin, { ...java, code: 'OLD', withExercises: true }), InvalidStateError);
+    await assert.rejects(service.create(admin, { ...java, groupIds: ['g1', 'none'] }), InvalidInputError);
+    await assert.rejects(service.create(admin, { ...java, groupIds: ['g1', 'g1'] }), InvalidInputError);
+    assert.equal(saved.length, 0);
+  });
+
+  test('enrollments are updated only when the groups are sent', async () => {
+    const { service, updated } = courseAdmin();
+    await service.update(admin, 'c1', { name: 'New name' });
+    assert.deepEqual(updated, []);
+    await service.update(admin, 'c1', { groupIds: [] });
+    assert.deepEqual(updated, ['c1']);
+  });
 
   test('enroll by email or student number', async () => {
     const { service, enrolled } = courseAdmin();
@@ -158,6 +246,42 @@ describe('CourseAdminService', () => {
     assert.equal(result.enrolled, 0);
     assert.deepEqual(result.errors.map((e) => e.line), [2, 3]);
     assert.deepEqual(enrolled, []);
+  });
+});
+
+// ---------- enrollments that follow the group ----------
+
+describe('GroupEnrollmentService', () => {
+  /** `wanted` and `current` as "student/course" and "student/course/status/source". */
+  async function update(wanted, current) {
+    const applied = [];
+    const name = ({ studentId, courseId }) => `${studentId}/${courseId}`;
+    const read = (text) => {
+      const [studentId, courseId, status, source] = text.split('/');
+      return { studentId, courseId, status, source };
+    };
+    const service = new GroupEnrollmentService({
+      courses: {
+        findGroupCourses: async () => wanted.map(read),
+        findEnrollments: async () => current.map(read),
+        applyGroupEnrollments: async ({ enroll, drop }) => applied.push([enroll.map(name), drop.map(name)]),
+      },
+    });
+    await service.updateStudents(['s1']);
+    return applied[0] ?? null;
+  }
+
+  test('a new group: joins its courses, leaves the old group\'s, shared courses stay', async () => {
+    const current = ['s1/old/ACTIVE/GROUP', 's1/shared/ACTIVE/GROUP'];
+    assert.deepEqual(await update(['s1/new', 's1/shared'], current), [['s1/new'], ['s1/old']]);
+  });
+
+  test('back in the old group: its courses become active again', async () => {
+    assert.deepEqual(await update(['s1/old'], ['s1/old/DROPPED/GROUP']), [['s1/old'], []]);
+  });
+
+  test('what an admin did by hand stays: courses added, and courses the student was taken out of', async () => {
+    assert.equal(await update(['s1/out'], ['s1/extra/ACTIVE/MANUAL', 's1/out/DROPPED/MANUAL']), null);
   });
 });
 

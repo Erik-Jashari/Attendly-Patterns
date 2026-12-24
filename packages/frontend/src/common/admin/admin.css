@@ -127,6 +127,31 @@
   gap: 6px;
   color: var(--text);
 }
+.admin-group-picker {
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.admin-group-picker label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.admin-group-year + .admin-group-year {
+  margin-top: 14px;
+}
+.admin-group-direction {
+  margin: 8px 0 0 22px;
+}
+.admin-group-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0 22px;
+}
 .admin-selected {
   outline: 2px solid var(--ubt-blue);
 }

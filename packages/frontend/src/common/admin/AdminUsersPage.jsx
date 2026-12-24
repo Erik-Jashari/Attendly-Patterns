@@ -14,6 +14,7 @@ const PAGE_SIZE = 25;
 export default function AdminUsersPage() {
   const [filter, setFilter] = useState({ search: '', role: '', active: '', page: 1 });
   const [data, setData] = useState(null);
+  const [structure, setStructure] = useState({ groups: [], departments: [] }); // the lists of the form
   const [error, setError] = useState(null);
   const [panel, setPanel] = useState(null); // 'create' | 'import' | {edit: user id}
   const [secret, setSecret] = useState(null); // {who, password}: shown once
@@ -29,6 +30,16 @@ export default function AdminUsersPage() {
       active = false;
     };
   }, [filter, reload]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([adminApi.listGroups(), adminApi.listDepartments()])
+      .then(([groups, departments]) => active && setStructure({ groups, departments }))
+      .catch((err) => active && setError(err.message));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const refresh = () => setReload((n) => n + 1);
   const changeFilter = (field) => (event) => setFilter((f) => ({ ...f, [field]: event.target.value, page: 1 }));
@@ -105,10 +116,10 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {panel === 'create' && <UserForm onSave={handleCreate} onCancel={() => setPanel(null)} />}
+      {panel === 'create' && <UserForm {...structure} onSave={handleCreate} onCancel={() => setPanel(null)} />}
       {error && <p className="alert alert-error">{error}</p>}
       {editing && (
-        <UserForm key={editing.id} user={editing} onSave={(body) => handleUpdate(editing.id, body)} onCancel={() => setPanel(null)}>
+        <UserForm key={editing.id} {...structure} user={editing} onSave={(body) => handleUpdate(editing.id, body)} onCancel={() => setPanel(null)}>
           <UserAccountActions user={editing} on={accountActions(editing)} />
         </UserForm>
       )}
@@ -202,6 +213,7 @@ function UserRow({ user, selected, onManage }) {
         <div className="muted admin-sub">
           {user.email}
           {user.studentNumber && ` · ${user.studentNumber}`}
+          {user.homeGroup && ` · ${user.homeGroup.name}`}
         </div>
       </td>
       <td>{ROLE_LABELS[user.role] ?? user.role}</td>
@@ -236,7 +248,8 @@ function StudentImport({ onDone }) {
       title="Importo studentë"
       help={
         <>
-          Kolonat: <code>emri, mbiemri, email, numri i studentit</code> (të detyrueshme), <code>programi, viti</code> (opsionale).
+          Kolonat: <code>emri, mbiemri, email, numri i studentit</code> (të detyrueshme), <code>grupi, lokacioni, viti</code>{' '}
+          (opsionale). Lokacioni ose viti duhen vetëm kur ka disa grupe me të njëjtin emër.
           Nëse një rresht ka gabim, nuk ruhet asnjë student.
         </>
       }

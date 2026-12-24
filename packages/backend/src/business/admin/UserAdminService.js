@@ -27,6 +27,8 @@ export class UserAdminService {
   #audit;
   #importer;
   #mfa;
+  #structure;
+  #groupEnrollments;
 
   /**
    * @param {object} deps
@@ -36,14 +38,18 @@ export class UserAdminService {
    * @param {import('../attendance/IAttendanceService.js').IAttendanceService} [deps.attendance]
    * @param {StudentCsvImporter} [deps.importer]
    * @param {import('../auth/MfaService.js').MfaService} [deps.mfa]
+   * @param {import('../../data/admin/AdminStructureRepository.js').AdminStructureRepository} deps.structure
+   * @param {import('./GroupEnrollmentService.js').GroupEnrollmentService} deps.groupEnrollments
    */
-  constructor({ users, auth, audit, attendance = null, importer = new StudentCsvImporter(), mfa = null }) {
+  constructor({ users, auth, audit, attendance = null, importer = new StudentCsvImporter(), mfa = null, structure, groupEnrollments }) {
     this.#users = users;
     this.#auth = auth;
     this.#attendance = attendance;
     this.#audit = audit;
     this.#importer = importer;
     this.#mfa = mfa;
+    this.#structure = structure;
+    this.#groupEnrollments = groupEnrollments;
   }
 
   async list({ search, role, active, page = 1, pageSize = 50 } = {}) {
@@ -65,13 +71,14 @@ export class UserAdminService {
   }
 
   /**
-   * Pre: the email (and student number) are not used yet.
-   * Post: the user exists. With `withPassword` they get a temporary password (returned once, to give
+   * Pre: the email (and student number) are not used yet; the home group or department exists.
+   * Post: the user exists, and a student is enrolled in the courses of their home group. With `withPassword` they get a temporary password (returned once, to give
    * to the user) that must be changed at the first login; without it they log in with Microsoft/Google.
    * @returns {Promise<{user: object, temporaryPassword: string | null}>}
    */
   async create(actor, data, { withPassword = true } = {}) {
     const fields = this.#fieldsFor(data.role, data);
+    await this.#checkReferences(fields);
     await this.#assertUnique(fields.email, fields.studentNumber);
 
     const temporaryPassword = withPassword ? this.#temporaryPassword() : null;
@@ -81,13 +88,15 @@ export class UserAdminService {
       passwordHash: temporaryPassword ? await this.#auth.hashPassword(temporaryPassword, fields) : null,
       mustChangePassword: Boolean(temporaryPassword),
     });
+    await this.#groupEnrollments.updateStudents(user.role === UserRole.STUDENT ? [user.id] : []);
     await this.#record(actor, AuditAction.USER_CREATED, user.id, { email: user.email, role: user.role });
     return { user, temporaryPassword };
   }
 
   /**
    * Imports students from a CSV, all or nothing: if any row has a problem nothing is created and
-   * every problem is returned with its line number.
+   * every problem is returned with its line number. A group is given by name, with its location or year
+   * when several have that name.
    * @returns {Promise<{created: number, errors: {line: number, message: string}[],
    *   credentials: {email: string, temporaryPassword: string}[]}>}
    */
@@ -104,13 +113,15 @@ export class UserAdminService {
       if (takenEmails.has(data.email)) errors.push({ line, message: `${data.email} ekziston tashmë` });
       if (takenNumbers.has(data.studentNumber)) errors.push({ line, message: `numri ${data.studentNumber} ekziston tashmë` });
     }
+    const groupIds = await this.#findGroups(students, errors);
     if (errors.length > 0) {
       return { created: 0, errors: errors.sort((a, b) => a.line - b.line), credentials: [] };
     }
 
     const credentials = [];
     const rows = [];
-    for (const { data: student } of students) {
+    for (const { line, data } of students) {
+      const student = this.#withHomeGroup(data, groupIds.get(line) ?? null);
       const temporaryPassword = withPasswords ? this.#temporaryPassword() : null;
       if (temporaryPassword) credentials.push({ email: student.email, temporaryPassword });
       rows.push({
@@ -121,16 +132,22 @@ export class UserAdminService {
       });
     }
     const created = await this.#users.createMany(rows);
+    await this.#groupEnrollments.updateStudents(created.filter((user) => user.homeGroupId).map((user) => user.id));
     await this.#record(actor, AuditAction.USERS_IMPORTED, null, { count: created.length, withPasswords });
     return { created: created.length, errors: [], credentials };
   }
 
-  /** Changes name, email and role-specific fields. The role itself cannot change (it decides the data). */
+  /**
+   * Changes name, email and role-specific fields. The role itself cannot change (it decides the data).
+   * With a new home group a student leaves the old group's courses and joins the new group's.
+   */
   async update(actor, userId, data) {
     const user = await this.get(userId);
     const fields = this.#fieldsFor(user.role, { ...user, ...data });
+    await this.#checkReferences(fields);
     await this.#assertUnique(fields.email, fields.studentNumber, userId);
     const updated = await this.#users.update(userId, fields);
+    if (user.role === UserRole.STUDENT) await this.#groupEnrollments.updateStudents([userId]);
     await this.#record(actor, AuditAction.USER_UPDATED, userId, { before: this.#summary(user), after: this.#summary(updated) });
     return updated;
   }
@@ -206,7 +223,8 @@ export class UserAdminService {
     const student = role === UserRole.STUDENT;
     const professor = role === UserRole.PROFESSOR;
     if (student && !data.studentNumber?.trim()) throw new InvalidInputError('Studenti duhet të ketë numër studenti.');
-    return {
+    const departmentId = (professor && data.departmentId) || null;
+    const fields = {
       firstName: data.firstName.trim(),
       lastName: data.lastName.trim(),
       email,
@@ -214,8 +232,55 @@ export class UserAdminService {
       program: student ? data.program?.trim() || null : null,
       yearOfStudy: student ? data.yearOfStudy ?? null : null,
       title: professor ? data.title?.trim() || null : null,
-      department: professor ? data.department?.trim() || null : null,
+      departmentId,
+      department: professor && !departmentId ? data.department?.trim() || null : null, // the text from before the list
     };
+    return this.#withHomeGroup(fields, (student && data.homeGroupId) || null);
+  }
+
+  /** The group already has a direction and a year, so the program and year typed as text go. */
+  #withHomeGroup(fields, homeGroupId) {
+    return homeGroupId ? { ...fields, homeGroupId, program: null, yearOfStudy: null } : { ...fields, homeGroupId: null };
+  }
+
+  async #checkReferences({ homeGroupId, departmentId }) {
+    if (homeGroupId && !(await this.#structure.findGroup(homeGroupId))) throw new InvalidInputError('Grupi nuk ekziston.');
+    if (departmentId && !(await this.#structure.findDepartment(departmentId))) {
+      throw new InvalidInputError('Departamenti nuk ekziston.');
+    }
+  }
+
+  /**
+   * The group of each CSV row, by line. An unknown name, or one that fits several groups, is added to `errors`.
+   * @returns {Promise<Map<number, string>>} line → group id
+   */
+  async #findGroups(students, errors) {
+    const rows = students.filter(({ group }) => group);
+    const found = new Map();
+    if (rows.length === 0) return found;
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const groups = await this.#structure.findGroupsByNames([...new Set(rows.map(({ group }) => group.name))]);
+    for (const { line, group } of rows) {
+      const matches = groups.filter(
+        (g) =>
+          same(g.name, group.name) &&
+          (!group.location || same(g.location.name, group.location)) &&
+          (!group.year || g.studyYear.number === group.year),
+      );
+      if (matches.length === 1) {
+        found.set(line, matches[0].id);
+        continue;
+      }
+      const where = [group.location, group.year && `viti ${group.year}`].filter(Boolean).join(', ');
+      errors.push({
+        line,
+        message:
+          matches.length === 0
+            ? `grupi ${group.name}${where && ` (${where})`} nuk ekziston`
+            : `ka disa grupe ${group.name}: plotësoni kolonën "lokacioni" ose "viti"`,
+      });
+    }
+    return found;
   }
 
   async #assertUnique(email, studentNumber, exceptUserId = null) {
@@ -230,8 +295,18 @@ export class UserAdminService {
     return Array.from({ length: 12 }, () => PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]).join('');
   }
 
-  #summary({ firstName, lastName, email, studentNumber, program, yearOfStudy, title, department }) {
-    return { firstName, lastName, email, studentNumber, program, yearOfStudy, title, department };
+  #summary({ firstName, lastName, email, studentNumber, program, yearOfStudy, homeGroup, title, department, departmentOf }) {
+    return {
+      firstName,
+      lastName,
+      email,
+      studentNumber,
+      program,
+      yearOfStudy,
+      homeGroup: homeGroup?.name ?? null,
+      title,
+      department: departmentOf?.name ?? department,
+    };
   }
 
   #record(actor, action, userId, details = null) {

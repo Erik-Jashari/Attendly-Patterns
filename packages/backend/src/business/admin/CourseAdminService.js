@@ -11,21 +11,31 @@ const ENROLLMENT_COLUMNS = {
   studentNumber: ['studentNumber', 'student number', 'id', 'nr. studentit', 'numri i studentit', 'nrstudentit'],
 };
 
-/** Courses (settings, professors, semester) and who is enrolled in them. */
+/** An exercise course is named after its lecture: DSS301 → DSS301U, "… (ushtrime)". */
+const EXERCISE_CODE_SUFFIX = 'U';
+const EXERCISE_NAME_SUFFIX = ' (ushtrime)';
+
+/** Courses (settings, professors, semester, groups) and who is enrolled in them. */
 export class CourseAdminService {
   #courses;
   #campus;
+  #structure;
+  #groupEnrollments;
   #audit;
 
   /**
    * @param {object} deps
    * @param {import('../../data/admin/AdminCourseRepository.js').AdminCourseRepository} deps.courses
    * @param {import('../../data/admin/AdminCampusRepository.js').AdminCampusRepository} deps.campus
+   * @param {import('../../data/admin/AdminStructureRepository.js').AdminStructureRepository} deps.structure
+   * @param {import('./GroupEnrollmentService.js').GroupEnrollmentService} deps.groupEnrollments
    * @param {import('../audit/AuditService.js').AuditService} deps.audit
    */
-  constructor({ courses, campus, audit }) {
+  constructor({ courses, campus, structure, groupEnrollments, audit }) {
     this.#courses = courses;
     this.#campus = campus;
+    this.#structure = structure;
+    this.#groupEnrollments = groupEnrollments;
     this.#audit = audit;
   }
 
@@ -39,25 +49,45 @@ export class CourseAdminService {
     return course;
   }
 
-  /** Pre: unique code, existing semester, every professorId is a professor. */
-  async create(actor, { professorIds = [], ...data }) {
+  /**
+   * Pre: unique code, existing semester, every professorId is a professor, every group exists.
+   * Post: the course exists and the students of its groups are enrolled. `withExercises` also creates the
+   * exercise course: its own sessions and absences, the same settings, professors and groups, and no credits
+   * (they belong to the lecture).
+   * @returns the course (the lecture)
+   */
+  async create(actor, { professorIds = [], groupIds = [], withExercises = false, ...data }) {
     const fields = this.#fields(data);
-    if (await this.#courses.findByCode(fields.code)) throw new InvalidStateError(`Lënda ${fields.code} ekziston tashmë.`);
-    await this.#checkReferences(fields.semesterId, professorIds);
-    const course = await this.#courses.create(fields, professorIds);
-    await this.#record(actor, AuditAction.COURSE_CREATED, course.id, { code: course.code });
-    return course;
+    const rows = [fields];
+    if (withExercises) {
+      rows.push({ ...fields, code: fields.code + EXERCISE_CODE_SUFFIX, name: fields.name + EXERCISE_NAME_SUFFIX, credits: 0 });
+    }
+    for (const { code } of rows) {
+      if (await this.#courses.findByCode(code)) throw new InvalidStateError(`Lënda ${code} ekziston tashmë.`);
+    }
+    await this.#checkReferences(fields.semesterId, professorIds, groupIds);
+    const courses = await this.#courses.createAll(rows, professorIds, groupIds);
+    for (const course of courses) {
+      await this.#groupEnrollments.updateCourse(course.id);
+      await this.#record(actor, AuditAction.COURSE_CREATED, course.id, { code: course.code, groupIds });
+    }
+    return this.get(courses[0].id); // with the number of students just enrolled
   }
 
-  async update(actor, courseId, { professorIds, ...data }) {
+  /** New `groupIds` also change who is enrolled (GroupEnrollmentService). */
+  async update(actor, courseId, { professorIds, groupIds, ...data }) {
     const current = await this.get(courseId);
     const fields = this.#fields({ ...this.#editable(current), ...data });
     const sameCode = await this.#courses.findByCode(fields.code);
     if (sameCode && sameCode.id !== courseId) throw new InvalidStateError(`Lënda ${fields.code} ekziston tashmë.`);
-    await this.#checkReferences(fields.semesterId, professorIds ?? []);
-    const course = await this.#courses.update(courseId, fields, professorIds);
-    await this.#record(actor, AuditAction.COURSE_UPDATED, courseId, { before: this.#editable(current), after: fields });
-    return course;
+    await this.#checkReferences(fields.semesterId, professorIds ?? [], groupIds ?? []);
+    const course = await this.#courses.update(courseId, fields, professorIds, groupIds);
+    if (groupIds) await this.#groupEnrollments.updateCourse(courseId);
+    await this.#record(actor, AuditAction.COURSE_UPDATED, courseId, {
+      before: { ...this.#editable(current), ...(groupIds && { groupIds: current.groups.map(({ id }) => id) }) },
+      after: { ...fields, ...(groupIds && { groupIds }) },
+    });
+    return groupIds ? this.get(courseId) : course;
   }
 
   async listEnrollments(courseId) {
@@ -141,12 +171,16 @@ export class CourseAdminService {
     return { code, name, credits, maxAbsences, justificationDeadlineDays, lateAfterMinutes, requireLocation, semesterId: course.semester?.id ?? null };
   }
 
-  async #checkReferences(semesterId, professorIds) {
+  async #checkReferences(semesterId, professorIds, groupIds) {
     if (semesterId && !(await this.#campus.findSemester(semesterId))) throw new InvalidInputError('Semestri nuk ekziston.');
     const unique = [...new Set(professorIds)];
     if (unique.length !== professorIds.length) throw new InvalidInputError('Një profesor është zgjedhur dy herë.');
     if (unique.length > 0 && (await this.#courses.countProfessors(unique)) !== unique.length) {
       throw new InvalidInputError('Një nga profesorët e zgjedhur nuk është profesor.');
+    }
+    if (new Set(groupIds).size !== groupIds.length) throw new InvalidInputError('Një grup është zgjedhur dy herë.');
+    if (groupIds.length > 0 && (await this.#structure.countGroups(groupIds)) !== groupIds.length) {
+      throw new InvalidInputError('Një nga grupet e zgjedhura nuk ekziston.');
     }
   }
 

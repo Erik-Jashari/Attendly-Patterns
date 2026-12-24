@@ -58,7 +58,7 @@ Two people build this. **Step 1 comes first and is merged to `main`. Then Part A
 - A scan that waits for review replaces the absence until the professor rejects it.
 - A student enrolled by hand whose home group does not take the course (for example, repeating it): their scans count, but sessions with groups never mark them absent.
 - When a student's group changes, they leave the old group's courses. Their attendance history stays, and so do courses added by hand.
-- The same group name in two places in a CSV: the row is an error unless the file also has a "lokacioni" column.
+- The same group name in two places in a CSV: the row is an error unless the file also has a "lokacioni" (or "viti") column.
 - Save the student's home group on the attendance record, so a later group change does not alter old records.
 
 ## Step 1: shared base (one person, first)

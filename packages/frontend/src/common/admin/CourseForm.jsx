@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import GroupPicker from './GroupPicker.jsx';
 import { useScrollIntoView } from './useScrollIntoView.js';
 
 const EMPTY = {
@@ -11,10 +12,12 @@ const EMPTY = {
   requireLocation: false,
   semesterId: '',
   professorIds: [],
+  groupIds: [],
+  withExercises: false,
 };
 
-/** Create (no `course`) or edit a course: settings, semester and professors. */
-export default function CourseForm({ course, semesters, professors, onSave, onCancel }) {
+/** Create (no `course`) or edit a course: settings, semester, professors and groups. */
+export default function CourseForm({ course, semesters, professors, groups, onSave, onCancel }) {
   const [form, setForm] = useState(() =>
     course
       ? {
@@ -22,6 +25,7 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
           ...course,
           semesterId: course.semester?.id ?? '',
           professorIds: course.professors.map((p) => p.id),
+          groupIds: course.groups.map((g) => g.id),
         }
       : EMPTY,
   );
@@ -52,6 +56,8 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
         requireLocation: form.requireLocation,
         semesterId: form.semesterId || null,
         professorIds: form.professorIds,
+        groupIds: form.groupIds,
+        ...(!course && { withExercises: form.withExercises }),
       });
     } catch (err) {
       setError(err.message);
@@ -119,6 +125,23 @@ export default function CourseForm({ course, semesters, professors, onSave, onCa
           {professors.length === 0 && <span className="muted">Nuk ka ende profesorë.</span>}
         </div>
       </div>
+      <div className="admin-wide">
+        <h4 className="admin-group">Grupet</h4>
+        <p className="muted admin-sub">Studentët e grupeve të zgjedhura regjistrohen vetë në lëndë.</p>
+        <div className="admin-group-picker">
+          <GroupPicker groups={groups} selected={form.groupIds} onChange={(groupIds) => setForm((f) => ({ ...f, groupIds }))} />
+        </div>
+      </div>
+      {!course && (
+        <label className="admin-check admin-wide">
+          <input
+            type="checkbox"
+            checked={form.withExercises}
+            onChange={(e) => setForm((f) => ({ ...f, withExercises: e.target.checked }))}
+          />
+          Krijo edhe lëndën e ushtrimeve ({form.code.trim().toUpperCase() || 'KODI'}U), me të njëjtat grupe dhe 0 kredi
+        </label>
+      )}
       {error && <p className="alert alert-error admin-wide">{error}</p>}
       <div className="admin-actions admin-wide">
         <button type="submit" disabled={busy}>

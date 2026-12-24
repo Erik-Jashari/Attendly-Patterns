@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import { AdminAuditService } from './business/admin/AdminAuditService.js';
 import { CampusAdminService } from './business/admin/CampusAdminService.js';
 import { CourseAdminService } from './business/admin/CourseAdminService.js';
+import { GroupEnrollmentService } from './business/admin/GroupEnrollmentService.js';
 import { StructureAdminService } from './business/admin/StructureAdminService.js';
 import { UserAdminService } from './business/admin/UserAdminService.js';
 import { ActiveStudentRule } from './business/attendance/ActiveStudentRule.js';
@@ -193,15 +194,26 @@ export function createApp() {
 
   // ---------- shared: admin area ----------
   const adminCampusRepository = new AdminCampusRepository();
+  const adminCourseRepository = new AdminCourseRepository();
   const structureRepository = new AdminStructureRepository();
+  // Keeps enrollments equal to the courses of each student's home group.
+  const groupEnrollments = new GroupEnrollmentService({ courses: adminCourseRepository });
   const userAdmin = new UserAdminService({
     users: new AdminUserRepository(),
     auth: authService,
     audit,
     attendance: attendanceService, // "reset device"
     mfa: mfaService, // "reset 2FA"
+    structure: structureRepository, // home group, also by name in the CSV
+    groupEnrollments,
   });
-  const courseAdmin = new CourseAdminService({ courses: new AdminCourseRepository(), campus: adminCampusRepository, audit });
+  const courseAdmin = new CourseAdminService({
+    courses: adminCourseRepository,
+    campus: adminCampusRepository,
+    structure: structureRepository,
+    groupEnrollments,
+    audit,
+  });
   const campusAdmin = new CampusAdminService({ campus: adminCampusRepository, audit });
   const structureAdmin = new StructureAdminService({ structure: structureRepository, campus: adminCampusRepository, audit });
 

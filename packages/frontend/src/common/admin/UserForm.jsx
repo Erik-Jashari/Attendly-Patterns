@@ -9,10 +9,9 @@ const EMPTY = {
   lastName: '',
   email: '',
   studentNumber: '',
-  program: '',
-  yearOfStudy: '',
+  homeGroupId: '',
   title: '',
-  department: '',
+  departmentId: '',
   withPassword: true,
 };
 
@@ -20,11 +19,9 @@ const EMPTY = {
  * Create (no `user`) or edit a user. The role decides which fields are shown; it cannot change later.
  * `children` (the account actions of an existing user) are shown under the form, in the same card.
  */
-export default function UserForm({ user, onSave, onCancel, children }) {
+export default function UserForm({ user, groups, departments, onSave, onCancel, children }) {
   const panelRef = useScrollIntoView();
-  const [form, setForm] = useState(() =>
-    user ? { ...EMPTY, ...nullsToEmpty(user), yearOfStudy: user.yearOfStudy ?? '' } : EMPTY,
-  );
+  const [form, setForm] = useState(() => (user ? { ...EMPTY, ...nullsToEmpty(user) } : EMPTY));
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (field) => (event) =>
@@ -39,10 +36,9 @@ export default function UserForm({ user, onSave, onCancel, children }) {
       lastName: form.lastName,
       email: form.email,
       studentNumber: form.studentNumber || null,
-      program: form.program || null,
-      yearOfStudy: form.yearOfStudy ? Number(form.yearOfStudy) : null,
+      homeGroupId: form.homeGroupId || null,
       title: form.title || null,
-      department: form.department || null,
+      departmentId: form.departmentId || null,
     };
     try {
       await onSave(user ? body : { ...body, role: form.role, withPassword: form.withPassword });
@@ -90,13 +86,29 @@ export default function UserForm({ user, onSave, onCancel, children }) {
               <input required value={form.studentNumber} onChange={set('studentNumber')} />
             </label>
             <label>
-              Programi
-              <input value={form.program} onChange={set('program')} />
+              Grupi
+              <select value={form.homeGroupId} onChange={set('homeGroupId')}>
+                <option value="">Pa grup</option>
+                {[...new Set(groups.map(placeOf))].map((place) => (
+                  <optgroup key={place} label={place}>
+                    {groups
+                      .filter((g) => placeOf(g) === place)
+                      .map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                          {g.direction && ` · ${g.direction.name}`}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
             </label>
-            <label>
-              Viti
-              <input type="number" min="1" max="6" value={form.yearOfStudy} onChange={set('yearOfStudy')} />
-            </label>
+            {!form.homeGroupId && user?.program && (
+              <p className="muted admin-wide">
+                Programi i shënuar më parë: {user.program}
+                {user.yearOfStudy && `, viti ${user.yearOfStudy}`}
+              </p>
+            )}
           </>
         )}
         {professor && (
@@ -107,8 +119,18 @@ export default function UserForm({ user, onSave, onCancel, children }) {
             </label>
             <label>
               Departamenti
-              <input value={form.department} onChange={set('department')} />
+              <select value={form.departmentId} onChange={set('departmentId')}>
+                <option value="">—</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
             </label>
+            {!form.departmentId && user?.department && (
+              <p className="muted admin-wide">Departamenti i shënuar më parë: {user.department}</p>
+            )}
           </>
         )}
         {!user && (
@@ -130,6 +152,11 @@ export default function UserForm({ user, onSave, onCancel, children }) {
       {children}
     </section>
   );
+}
+
+/** E.g. "UBT Dukagjini, viti 3 · Shkenca Kompjuterike": group names repeat between years and locations. */
+function placeOf({ location, studyYear }) {
+  return `${location.name}, viti ${studyYear.number} · ${studyYear.department.name}`;
 }
 
 function nullsToEmpty(object) {

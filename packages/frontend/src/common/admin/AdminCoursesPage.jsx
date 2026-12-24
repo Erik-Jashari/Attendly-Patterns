@@ -4,11 +4,12 @@ import CourseForm from './CourseForm.jsx';
 import EnrollmentsPanel from './EnrollmentsPanel.jsx';
 import './admin.css';
 
-/** Courses: create/edit (settings, semester, professors) and manage enrollments. */
+/** Courses: create/edit (settings, semester, professors, groups) and manage enrollments. */
 export default function AdminCoursesPage() {
   const [courses, setCourses] = useState([]);
   const [semesters, setSemesters] = useState([]);
   const [professors, setProfessors] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [panel, setPanel] = useState(null); // one at a time: 'create' | {edit: course} | {students: course id}
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -19,12 +20,14 @@ export default function AdminCoursesPage() {
       adminApi.listCourses(),
       adminApi.listSemesters(),
       adminApi.listUsers({ role: 'PROFESSOR', active: 'true', pageSize: 100 }),
+      adminApi.listGroups(),
     ])
-      .then(([courseList, semesterList, professorPage]) => {
+      .then(([courseList, semesterList, professorPage, groupList]) => {
         if (!active) return;
         setCourses(courseList);
         setSemesters(semesterList);
         setProfessors(professorPage.users);
+        setGroups(groupList);
       })
       .catch((err) => active && setError(err.message));
     return () => {
@@ -59,6 +62,7 @@ export default function AdminCoursesPage() {
           course={panel.edit}
           semesters={semesters}
           professors={professors}
+          groups={groups}
           onSave={handleSave}
           onCancel={() => setPanel(null)}
         />
@@ -72,6 +76,7 @@ export default function AdminCoursesPage() {
               <th>Lënda</th>
               <th>Semestri</th>
               <th>Profesorët</th>
+              <th>Grupet</th>
               <th>Studentë</th>
               <th />
             </tr>
@@ -84,6 +89,7 @@ export default function AdminCoursesPage() {
                 </td>
                 <td>{course.semester?.name ?? '—'}</td>
                 <td>{course.professors.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || '—'}</td>
+                <td>{course.groups.map((g) => g.name).join(', ') || '—'}</td>
                 <td>{course.enrolledCount}</td>
                 <td>
                   <div className="admin-row-actions">
@@ -104,7 +110,7 @@ export default function AdminCoursesPage() {
             ))}
             {courses.length === 0 && (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={6} className="muted">
                   Nuk ka ende lëndë.
                 </td>
               </tr>
