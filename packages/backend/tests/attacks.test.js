@@ -16,6 +16,8 @@ import { EarlierAttemptsRule } from '../src/business/attendance/EarlierAttemptsR
 import { EnrollmentRule } from '../src/business/attendance/EnrollmentRule.js';
 import { GeofenceRule } from '../src/business/attendance/GeofenceRule.js';
 import { ScanChallengeStore } from '../src/business/attendance/ScanChallengeStore.js';
+import { SameWeekVisitPolicy } from '../src/business/attendance/SameWeekVisitPolicy.js';
+import { VisitService } from '../src/business/attendance/VisitService.js';
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
 import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
 import { UserVerificationRule } from '../src/business/attendance/UserVerificationRule.js';
@@ -73,6 +75,7 @@ class FakeAttendanceRepository {
 
   async findStudent() { return { isActive: true }; }
   async isEnrolled() { return true; }
+  async findHomeGroup() { return null; }
   async requiresLocation() { return false; }
   async findRegistrationStart() { return START; }
   async findById(id) { return this.records.find((r) => r.id === id) ?? null; }
@@ -146,7 +149,7 @@ async function openClass({ overrides = {} } = {}) {
     new UserVerificationRule(new ScanChallengeStore(120_000, now)),
     new DeviceBindingRule(repository),
   ]);
-  const attendance = new AttendanceService({ repository, sessions, validator, challenges, audit, now });
+  const attendance = new AttendanceService({ repository, sessions, validator, challenges, visits: new VisitService({ repository, policy: new SameWeekVisitPolicy() }), audit, now });
 
   const open = async (id, startTime) => {
     sessionsRepository.sessions.set(id, {

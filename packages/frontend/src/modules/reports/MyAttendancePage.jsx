@@ -71,7 +71,14 @@ export default function MyAttendancePage() {
                 {course.records.map((r) => (
                   <tr key={r.id}>
                     <td style={cell}>{formatDate(r.date)}</td>
-                    <td style={cell}>{STATUS_TEXT[r.status]}</td>
+                    <td style={cell}>
+                      {STATUS_TEXT[r.status]}
+                      {r.coveredWith && (
+                        <div className="muted">
+                          {r.coveredWith.groups.join(', ')}, {r.coveredWith.professor}, {formatDate(r.coveredWith.date)}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

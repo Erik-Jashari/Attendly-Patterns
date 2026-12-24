@@ -27,10 +27,12 @@ import { ProximityService } from './business/attendance/ProximityService.js';
 import { RoomCodeStore } from './business/attendance/RoomCodeStore.js';
 import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js';
 import { ScanLocationCleaner } from './business/attendance/ScanLocationCleaner.js';
+import { SameWeekVisitPolicy } from './business/attendance/SameWeekVisitPolicy.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
 import { SignatureRule } from './business/attendance/SignatureRule.js';
 import { SpotCheckService } from './business/attendance/SpotCheckService.js';
 import { UserVerificationRule } from './business/attendance/UserVerificationRule.js';
+import { VisitService } from './business/attendance/VisitService.js';
 import { AbsenceLimitWarner } from './business/reports/AbsenceLimitWarner.js';
 import { CsvReportExporter } from './business/reports/CsvReportExporter.js';
 import { HeadcountService } from './business/reports/HeadcountService.js';
@@ -159,6 +161,8 @@ export function createApp() {
     repository: attendanceRepository,
     sessions: sessionsService,
     challenges: scanChallenges,
+    // Which missed session a visit to another group replaces: the same course, the same week.
+    visits: new VisitService({ repository: attendanceRepository, policy: new SameWeekVisitPolicy() }),
     // The scan checks (Strategy), in order; the first that fails refuses the scan. A new check is one
     // more line here. DeviceBindingRule is last: only a scan that passed everything registers a device.
     validator: new ScanValidator([

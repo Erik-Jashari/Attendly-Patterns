@@ -17,6 +17,8 @@ import { GeofenceRule } from '../src/business/attendance/GeofenceRule.js';
 import { RiskScore } from '../src/business/attendance/RiskScore.js';
 import { RiskSignal } from '../src/business/attendance/RiskSignal.js';
 import { ScanChallengeStore } from '../src/business/attendance/ScanChallengeStore.js';
+import { SameWeekVisitPolicy } from '../src/business/attendance/SameWeekVisitPolicy.js';
+import { VisitService } from '../src/business/attendance/VisitService.js';
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
 import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
 import { UserVerificationRule } from '../src/business/attendance/UserVerificationRule.js';
@@ -47,6 +49,7 @@ class FakeRepository {
 
   async findStudent(id) { return this.students.get(id); }
   async isEnrolled(id) { return this.enrolled.includes(id); }
+  async findHomeGroup() { return null; }
   async requiresLocation() { return this.requireLocation; }
   async findById(id) { return this.records.find((r) => r.id === id); }
   async findBySessionAndStudent(sessionId, studentId) {
@@ -158,7 +161,7 @@ function setup({
     new UserVerificationRule(verifications),
     new DeviceBindingRule(repository),
   ]);
-  const service = new AttendanceService({ repository, sessions, validator, challenges, audit, events, now: () => clock.now });
+  const service = new AttendanceService({ repository, sessions, validator, challenges, visits: new VisitService({ repository, policy: new SameWeekVisitPolicy() }), audit, events, now: () => clock.now });
   return { service, repository, audit, clock, confirmed, verifications };
 }
 

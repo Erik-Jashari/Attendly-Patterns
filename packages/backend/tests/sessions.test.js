@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { AttendanceService } from '../src/business/attendance/AttendanceService.js';
+import { SameWeekVisitPolicy } from '../src/business/attendance/SameWeekVisitPolicy.js';
+import { VisitService } from '../src/business/attendance/VisitService.js';
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
 import { ClassSession } from '../src/business/sessions/ClassSession.js';
 import { InvalidTokenError } from '../src/business/sessions/InvalidTokenError.js';
@@ -647,11 +649,15 @@ test('works with the real AttendanceService: scan (C3), then absences on close (
         records.push(record);
         return record;
       },
+      async findHomeGroup() {
+        return null;
+      },
       async createAbsentForMissing(sessionId, courseId) {
         absencesFor.push({ sessionId, courseId });
       },
     },
     sessions: service,
+    visits: new VisitService({ repository: {}, policy: new SameWeekVisitPolicy() }),
     validator: new ScanValidator([]),
     now: () => T0,
   });

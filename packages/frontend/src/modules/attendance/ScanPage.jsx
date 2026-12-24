@@ -9,6 +9,10 @@ import { locationSteps, signScan, watchLocation } from './scan-origin.js';
 
 const STATUS_TEXT = { PRESENT: 'Prezenca u shënua.', LATE: 'U shënuat me vonesë.' };
 
+/** The student is not in this session's groups: the lecture counts, with another group. */
+const visitText = (visit) =>
+  visit ? ` Ora u llogarit: e ndoqët me grupin ${visit.groups.join(' + ')}, jo me grupin tuaj ${visit.homeGroup}.` : '';
+
 export default function ScanPage() {
   const videoRef = useRef(null);
   const locationRef = useRef(null); // the running watchLocation(), null when nothing is open
@@ -101,7 +105,7 @@ export default function ScanPage() {
       const signed = await signScan({ challenge, token, location });
       const record = await sendScan(token, { ...signed, challenge, verification, location });
       const review = record.reviewStatus === ReviewStatus.PENDING ? ' Profesori do ta shqyrtojë skanimin.' : '';
-      let text = STATUS_TEXT[record.status] + review;
+      let text = STATUS_TEXT[record.status] + visitText(record.visit) + review;
       if (record.secondCheck) text = 'U konfirmua: jeni ende në sallë.';
       if (record.checkOut) text = 'Dalja u shënua.';
       setLocationBlocked(false); // this class did not need it

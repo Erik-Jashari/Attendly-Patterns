@@ -31,10 +31,17 @@ export class IAttendanceService {
     throw new Error('Not implemented');
   }
 
-  getRecords(courseId, from, to) {
+  /**
+   * The records that count for their students: without a rejected visit to another group, and without a visit in
+   * a week whose own session was attended or replaced, so a lecture followed twice counts once.
+   * `{ all: true }` gives every record, e.g. for a list of who was where.
+   * A COVERED record has `coveredWith`: { groups: string[], professor: string, date: Date }.
+   */
+  getRecords(courseId, from, to, options) {
     throw new Error('Not implemented');
   }
 
+  /** One student's records that count (see getRecords), newest first. */
   getStudentRecords(studentId) {
     throw new Error('Not implemented');
   }
@@ -43,7 +50,11 @@ export class IAttendanceService {
     throw new Error('Not implemented');
   }
 
-  /** Every enrolled student of the session with their record (or null), for the professor. */
+  /**
+   * Every enrolled student of the course with their record (or null), for the professor: { student, record, group,
+   * guest, usualProfessor }. In a session with groups, `guest` marks students of other groups, with the professor
+   * who usually teaches them the course; without groups, `group` is null and nobody is a guest.
+   */
   getSessionRoster(sessionId, professorId) {
     throw new Error('Not implemented');
   }

@@ -485,6 +485,8 @@ paths:
         needs two in a row. During the second check an already marked student scans again and gets
         their record back with `secondCheck: true`. In a session with the exit scan on, a marked student's later
         scan (at least a minute after the last one) stores `leftAt` and answers with `checkOut: true`.
+        In a session of other groups the answer has `visit` `{groups[], homeGroup}`: the scan counts, and it replaces a
+        missed session of the student's own group in the same course and week.
       requestBody:
         required: true
         content:
@@ -580,6 +582,9 @@ paths:
     get:
       tags: [attendance]
       summary: Every enrolled student with their status in the session
+      description: |
+        `[{ student, record, group, guest, usualProfessor }]`. In a session with groups, `guest` marks students of other
+        groups. A `COVERED` record has `coveredWith` `{groups[], professor, date}`.
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
         '200': { description: Roster }

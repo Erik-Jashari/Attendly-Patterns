@@ -35,13 +35,14 @@ const NOTE_MAX = 300;
  *  - getSession(id)       -> ClassSession, throws NotFoundError
  *  - confirmSecondCheck(sessionId, studentId) -> boolean
  *  - ClassSession: { id, courseId, professorId, status, startTime: Date, lateAfterMinutes, room,
- *                    security, isScanWindowOpen(now), isSecondCheckRunning(now) }
+ *                    groups: {id, name}[], date: Date, security, isScanWindowOpen(now), isSecondCheckRunning(now) }
  */
 export class AttendanceService extends IAttendanceService {
   #repository;
   #sessions;
   #validator;
   #challenges;
+  #visits;
   #audit;
   #events;
   #now;
@@ -54,17 +55,19 @@ export class AttendanceService extends IAttendanceService {
    * @param {import('../sessions/ISessionsService.js').ISessionsService} deps.sessions
    * @param {import('./ScanValidator.js').ScanValidator} deps.validator
    * @param {import('./ScanChallengeStore.js').ScanChallengeStore} deps.challenges shared with the ChallengeRule
+   * @param {import('./VisitService.js').VisitService} deps.visits students who follow a lecture with another group
    * @param {import('../audit/AuditService.js').AuditService} [deps.audit]
    * @param {{ publish(topic: string, type: string, data: object): unknown } | null} [deps.events]
    *   publisher of live events for the professor's page (EventHub in app.js)
    * @param {() => Date} [deps.now]
    */
-  constructor({ repository, sessions, validator, challenges, audit = null, events = null, now = () => new Date() }) {
+  constructor({ repository, sessions, validator, challenges, visits, audit = null, events = null, now = () => new Date() }) {
     super();
     this.#repository = repository;
     this.#sessions = sessions;
     this.#validator = validator;
     this.#challenges = challenges;
+    this.#visits = visits;
     this.#audit = audit;
     this.#events = events;
     this.#now = now;
@@ -79,6 +82,8 @@ export class AttendanceService extends IAttendanceService {
    * over (during the second check, and on the way out, students who are already marked may still scan).
    * Post: one PRESENT/LATE record for (session, student), waiting for the professor's review when the
    * rules' risk points reach the threshold; during the second check the student is also confirmed.
+   * With another group than the student's own, it is a visit: it may replace a session they missed, and the
+   * answer has `visit` with the names of both.
    * In a session with "Skanim në dalje", a marked student's later scan stores when they left; the last one counts.
    * Whatever the outcome, the attempt is written to the scan log (with location, device and IP), so
    * the professor can see cheating.
@@ -128,6 +133,7 @@ export class AttendanceService extends IAttendanceService {
       attempt.distanceMeters = risk.details.distanceMeters;
       if (marked) return checkOut ? await this.#leave(marked, scannedAt) : await this.#confirmPresence(marked);
 
+      const homeGroup = await this.#repository.findHomeGroup(studentId);
       const lateAfter = session.startTime.getTime() + session.lateAfterMinutes * 60_000;
       const record = await this.#repository.create({
         sessionId: session.id,
@@ -138,12 +144,15 @@ export class AttendanceService extends IAttendanceService {
         reviewStatus: risk.needsReview ? ReviewStatus.PENDING : null,
         riskScore: risk.points,
         riskReasons: risk.reasons,
+        homeGroupId: homeGroup?.id ?? null,
       });
       if (!record) throw new ScanRejectedError(ScanRejectReason.ALREADY_SCANNED);
       this.#publish(session.id, SessionEventType.ATTENDANCE, { studentId, status: record.status });
       // Arrived during the check: the first scan confirms presence too.
       if (secondCheck) await this.#sessions.confirmSecondCheck(session.id, studentId);
-      return record;
+      if (!homeGroup || !this.#visits.isVisit(session, homeGroup.id)) return record;
+      await this.#settleVisits(session, [studentId]);
+      return { ...record, visit: { groups: session.groups.map(({ name }) => name), homeGroup: homeGroup.name } };
     } catch (err) {
       attempt.error = err;
       throw err;
@@ -152,12 +161,19 @@ export class AttendanceService extends IAttendanceService {
     }
   }
 
+  /**
+   * Post: the students of the session's groups (or of the whole course) without a record are ABSENT, except
+   * those who already followed it with another group that week: they are COVERED.
+   */
   async onSessionClosed(sessionId) {
     const session = await this.#sessions.getSession(sessionId);
     if (session.status !== 'CLOSED') throw new InvalidStateError('Seanca nuk është e mbyllur.');
-    const studentIds = (await this.#repository.createAbsentForMissing(sessionId, session.courseId)) ?? [];
-    if (studentIds.length > 0) this.#publish(sessionId, SessionEventType.ATTENDANCE, { absences: studentIds.length });
-    await this.#absencesRecorded(session, studentIds);
+    const groupIds = (session.groups ?? []).map(({ id }) => id);
+    const missing = (await this.#repository.createAbsentForMissing(sessionId, session.courseId, groupIds)) ?? [];
+    const covered = await this.#settleVisits(session, missing);
+    const absent = missing.filter((id) => !covered.has(id));
+    if (missing.length > 0) this.#publish(sessionId, SessionEventType.ATTENDANCE, { absences: absent.length });
+    await this.#absencesRecorded(session, absent);
   }
 
   async markExcused(recordId) {
@@ -181,13 +197,15 @@ export class AttendanceService extends IAttendanceService {
     return record;
   }
 
-  async getRecords(courseId, from, to) {
+  async getRecords(courseId, from, to, { all = false } = {}) {
     if (!(from <= to)) throw new InvalidInputError('"from" nuk mund të jetë pas "to".');
-    return this.#repository.findByCourseAndPeriod(courseId, from, to);
+    const records = await this.#repository.findWithSessions({ courseId, from, to });
+    return (all ? records : this.#visits.counted(records)).map(withoutSession);
   }
 
-  getStudentRecords(studentId) {
-    return this.#repository.findByStudent(studentId);
+  async getStudentRecords(studentId) {
+    const records = await this.#repository.findWithSessions({ studentIds: [studentId] });
+    return this.#visits.counted(records).map(withoutSession);
   }
 
   async getSessionRecords(sessionId, professorId) {
@@ -197,7 +215,16 @@ export class AttendanceService extends IAttendanceService {
 
   async getSessionRoster(sessionId, professorId) {
     const session = await this.#ownSession(sessionId, professorId);
-    return this.#repository.findRoster(sessionId, session.courseId);
+    const rows = await this.#repository.findRoster(sessionId, session.courseId);
+    if (!session.groups?.length) return rows.map((row) => ({ ...row, group: null, guest: false, usualProfessor: null }));
+
+    const isGuest = ({ group }) => this.#visits.isVisit(session, group?.id ?? null);
+    const guestGroups = [...new Set(rows.filter((row) => row.group && isGuest(row)).map(({ group }) => group.id))];
+    const professors = guestGroups.length > 0 ? await this.#repository.findUsualProfessors(session.courseId, guestGroups) : new Map();
+    return rows.map((row) => {
+      const guest = isGuest(row);
+      return { ...row, guest, usualProfessor: (guest && professors.get(row.group?.id)) || null };
+    });
   }
 
   async getFlaggedAttempts(sessionId, professorId) {
@@ -207,7 +234,8 @@ export class AttendanceService extends IAttendanceService {
 
   /**
    * Pre: the actor conducts the session, it is OPEN or CLOSED, the student is enrolled and has no
-   * record yet, the status is PRESENT/LATE/ABSENT and the note has 3–300 characters.
+   * record yet, the status is PRESENT/LATE/ABSENT (a student of another group cannot be ABSENT) and the note
+   * has 3–300 characters.
    * Post: a MANUAL record with the professor and the note; an audit entry.
    */
   async markManually(sessionId, studentId, status, note, actor) {
@@ -219,9 +247,14 @@ export class AttendanceService extends IAttendanceService {
     if (!(await this.#repository.isEnrolled(studentId, session.courseId))) {
       throw new InvalidStateError('Studenti nuk është i regjistruar në këtë lëndë.');
     }
+    const homeGroupId = (await this.#repository.findHomeGroup(studentId))?.id ?? null;
+    if (status === AttendanceStatus.ABSENT && this.#visits.isVisit(session, homeGroupId)) {
+      throw new InvalidStateError('Studenti është në grup tjetër: nuk kishte pse të ishte në këtë seancë.');
+    }
     const record = await this.#repository.create({
       sessionId,
       studentId,
+      homeGroupId,
       scannedAt: null,
       status,
       method: AttendanceMethod.MANUAL,
@@ -230,17 +263,16 @@ export class AttendanceService extends IAttendanceService {
     });
     if (!record) throw new InvalidStateError('Studenti është shënuar tashmë. Ndryshoni statusin e tij.');
     await this.#record(actor, AuditAction.ATTENDANCE_MARKED, record.id, { sessionId, studentId, status, note: text });
-    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
-    if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(session, [studentId]);
-    return record;
+    return this.#afterChange(session, record);
   }
 
   /**
    * Pre: the actor conducts the record's session, the record is not EXCUSED (that comes from a
-   * justification), the new status differs, and the note has 3–300 characters.
+   * justification) nor COVERED when the new status is ABSENT (the visit decides that), the new status
+   * differs, and the note has 3–300 characters.
    * Post: the record has the new status, method MANUAL, the professor and the note; an audit entry
    * with the old and the new status. A pending review is settled by it
-   * (ABSENT rejects the scan, see reviewRecord).
+   * (ABSENT rejects the scan, see reviewRecord). If a visit was undone, the absence it replaced comes back.
    */
   async changeStatus(recordId, status, note, actor) {
     const text = AttendanceService.#checkManual(status, note);
@@ -249,6 +281,9 @@ export class AttendanceService extends IAttendanceService {
     const session = await this.#ownSession(sessionId, actor.id);
     if (from === AttendanceStatus.EXCUSED) {
       throw new InvalidStateError('Një mungesë e arsyetuar nuk mund të ndryshohet.');
+    }
+    if (from === AttendanceStatus.COVERED && status === AttendanceStatus.ABSENT) {
+      throw new InvalidStateError('Studenti e ndoqi këtë orë me grup tjetër. Mungesa kthehet vetëm nëse refuzohet prezenca atje.');
     }
     if (from === status) throw new InvalidStateError('Studenti e ka tashmë këtë status.');
 
@@ -271,16 +306,15 @@ export class AttendanceService extends IAttendanceService {
       note: text,
       ...(deviceRemoved && { deviceRemoved }),
     });
-    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
-    if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(session, [studentId]);
-    return updated;
+    return this.#afterChange(session, updated);
   }
 
   /**
    * Pre: the actor conducts the record's session, its review is PENDING, the decision is CONFIRMED or
    * REJECTED; rejecting needs a note of 3–300 characters.
    * Post: CONFIRMED keeps the status; REJECTED makes the student ABSENT (MANUAL, with the note)
-   * and forgets the phone if this scan registered it, so it cannot pass the next session.
+   * and forgets the phone if this scan registered it, so it cannot pass the next session. If it was a visit,
+   * the absence it replaced comes back.
    * An audit entry; of two simultaneous decisions only the first counts.
    */
   async reviewRecord(recordId, decision, note, actor) {
@@ -307,9 +341,7 @@ export class AttendanceService extends IAttendanceService {
       riskReasons: record.riskReasons,
       ...(rejected && { from, to: updated.status, note: text, deviceRemoved }),
     });
-    this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status: updated.status });
-    if (rejected) await this.#absencesRecorded(session, [studentId]);
-    return updated;
+    return this.#afterChange(session, updated);
   }
 
   resetDevice(studentId) {
@@ -325,6 +357,38 @@ export class AttendanceService extends IAttendanceService {
   }
 
   // ---------- helpers ----------
+
+  /**
+   * After the professor changed a record: settles the student's visits, and tells the open pages and, about a
+   * new absence, the listeners. An absence in another group's session is none for the student.
+   * @returns the record as it is now
+   */
+  async #afterChange(session, record) {
+    const { studentId } = record;
+    const covered = await this.#settleVisits(session, [studentId]);
+    const current = covered.has(studentId) ? await this.getRecord(record.id) : record;
+    this.#publish(session.id, SessionEventType.ATTENDANCE, { studentId, status: current.status });
+    if (current.status === AttendanceStatus.ABSENT && !this.#visits.isVisit(session, record.homeGroupId ?? null)) {
+      await this.#absencesRecorded(session, [studentId]);
+    }
+    return current;
+  }
+
+  /**
+   * Replaces missed sessions with visits, or brings absences back, in the week of the session. The pages of
+   * the OTHER sessions that changed are told here, and the listeners hear about absences that came back.
+   * @returns {Promise<Set<string>>} the students whose record in THIS session is now COVERED
+   */
+  async #settleVisits(session, studentIds) {
+    const changes = await this.#visits.settle(session, studentIds);
+    for (const { sessionId, studentId, status } of changes) {
+      if (sessionId === session.id) continue;
+      this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
+      if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded({ id: sessionId, courseId: session.courseId }, [studentId]);
+    }
+    const here = changes.filter((c) => c.sessionId === session.id && c.status === AttendanceStatus.COVERED);
+    return new Set(here.map(({ studentId }) => studentId));
+  }
 
   /** A rejected scan must not leave its phone registered. @returns {Promise<boolean>} whether one was removed */
   async #forgetDeviceOf({ sessionId, studentId, riskReasons }) {
@@ -431,4 +495,9 @@ export class AttendanceService extends IAttendanceService {
       ip: actor.ip ?? null,
     });
   }
+}
+
+/** The session was only needed by the visit rules. */
+function withoutSession({ session: _session, ...record }) {
+  return record;
 }

@@ -167,6 +167,7 @@ export class ReportsService extends IReportsService {
             startTime: session.startTime,
             scannedAt: record.scannedAt,
             status: record.status,
+            coveredWith: record.coveredWith ?? null, // followed with another group: which, with whom and when
           })),
           unexcusedAbsences: m,
           maxAbsences: course.maxAbsences,

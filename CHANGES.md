@@ -470,9 +470,27 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 - **Home group** of each student, in the user form and in the CSV (`grupi`; also `lokacioni` or `viti` when several groups have that name). It replaces the program and year typed as text. Professors get their department from the list.
 - **Enrollments follow the group**: changing a student's group or a course's groups updates them (`GroupEnrollmentService`). What an admin did by hand stays: a course added, or a student taken out of a course.
 
+### Part A, piece 3: following a lecture with another group
+- **Closing a session** marks only the students of its groups absent. A session without groups still covers the whole course.
+- **A visit** (a scan, or a mark by hand, in a session of other groups) replaces one missed session of the student's own group: the same course, the same week (Monday to Sunday), the earliest one first. The missed session becomes `COVERED`, before or after it closes.
+- **If the visit is rejected or changed to absent, the absence comes back** and the limit warning is checked again. Another visit of that week takes its place if there is one.
+- **What counts**: `getRecords` and `getStudentRecords` leave out an absence in another group's session (a rejected visit would otherwise be a second absence), and a visit in a week whose own session was attended or replaced (a lecture counts once). `getRecords(..., { all: true })` gives every record.
+- The professor can change a replaced session to present, but not to absent: only the visit decides that. A student of another group cannot be marked absent by hand.
+- The home group is saved on every record, so a later change of group does not alter old records.
+- Classes: `SameWeekVisitPolicy` is the whole rule, in one place without the database; `VisitService` applies it to the stored records; `AttendanceService` calls it after every change. No new pattern.
+
+### Part A, piece 4: the list and the scan message
+- **The professor's live list** has one section per group with its count, and "Grupe të tjera" at the end: home group, direction, location and the professor who usually teaches them the course (the one with the most sessions for that group).
+- **After scanning** with another group, the student reads that the lecture counts, and with which group. "Prezenca ime" shows with which group, professor and date a missed session was followed (a small addition in the reports module).
+
+### For Part B
+- For the list with one row per student per session use `getRecords(..., { all: true })`; the default leaves out visits that do not count.
+- A visit is a record whose `homeGroupId` is not among the session's `groups`. `COVERED` records have `coveredWith` `{ groups, professor, date }`.
+- The live counter gets every marked student, also from other groups, so it can pass the size of the session's groups.
+
 ### Step 1: ready in the database, used by the next parts
 - Departments, years, directions and groups; groups on courses, lessons and sessions; the student's home group. A group may have no direction even when its year has some (GFE).
-- `COVERED`, a new attendance status: missed, but followed with another group in the same week. The record points to the visit (`coveredBy`), and a visit covers at most one session. It is not an absence, so counts of `ABSENT` need no change. Until Part A only the seed creates it.
+- `COVERED`, a new attendance status: missed, but followed with another group in the same week. The record points to the visit (`coveredBy`), and a visit covers at most one session. It is not an absence, so counts of `ABSENT` need no change.
 - `Enrollment.source`: `GROUP` enrollments follow the home group, `MANUAL` ones stay when the group changes.
 
 ### Main classes
@@ -581,7 +599,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - 5-second codes may be hard for slow or old phones. The professor can choose 10 or 30 seconds.
 - **GPS can be faked** with a location-spoofing app, and **the signing key can be cleared** (private window, cleared browser data); a second browser on the same phone has its own key. The anti-fraud checks raise the cost of cheating and leave a trace for the professor; they do not make cheating impossible.
 - The location check only works for locations whose GPS position is set (Peja and Prizren have none yet). It covers the whole campus, so **a student elsewhere on the campus passes it**; the other checks have to catch that. Phone GPS indoors is often off by 20–50 m, so the radius must be realistic.
-- Until Part A of Phase 9, closing a session that has groups still marks every missing student of the **course** absent, not only those of its groups.
+- A student who changes group in the middle of a week keeps an absence from the old group: a scan with the new one is their own session, not a visit.
+- Until Part B, the attendance percentages in the reports count a visit in the course of both groups together, not per group.
 - A passkey proves **who unlocked the phone, not where they are**, and anyone who knows the phone's PIN can pass. Passkeys can also sync between a person's own devices.
 - Passkeys belong to the site's address: changing it makes them all useless. They need HTTPS with a real name or localhost, so they do not work over `npm run dev:phone` (an IP address).
 - A student who deletes the passkey from the phone needs "Rivendos pajisjen".
