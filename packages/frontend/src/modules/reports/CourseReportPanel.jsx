@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import BanControl from '../attendance/BanControl.jsx';
+import { useBans } from '../attendance/useBans.js';
 import { LIMIT_BADGE, LIMIT_TEXT, STATUS_TEXT, formatDate, formatRate, toInputDate } from './labels.js';
 import { downloadReport, getCourseReport } from './reports-api.js';
 
@@ -87,12 +89,13 @@ export default function CourseReportPanel({ courseId }) {
           {error}
         </p>
       )}
-      {report && <ReportTable report={report} />}
+      {report && <ReportTable report={report} courseId={courseId} />}
     </section>
   );
 }
 
-function ReportTable({ report }) {
+function ReportTable({ report, courseId }) {
+  const { bans, reload } = useBans(courseId);
   if (report.students.length === 0) {
     return (
       <div className="rp-report-result">
@@ -136,6 +139,7 @@ function ReportTable({ report }) {
               <th className="rp-num">Prezenca</th>
               <th className="rp-num">Mungesa gjithsej</th>
               <th>Gjendja</th>
+              <th>Skanimi</th>
             </tr>
           </thead>
           <tbody>
@@ -154,6 +158,17 @@ function ReportTable({ report }) {
                 <td className="rp-num">{s.unexcusedAbsences}</td>
                 <td>
                   <span className={LIMIT_BADGE[s.limitStatus]}>{LIMIT_TEXT[s.limitStatus]}</span>
+                </td>
+                <td>
+                  {bans && (
+                    <BanControl
+                      courseId={courseId}
+                      studentId={s.studentId}
+                      name={s.fullName}
+                      ban={bans.get(s.studentId)}
+                      onChanged={reload}
+                    />
+                  )}
                 </td>
               </tr>
             ))}

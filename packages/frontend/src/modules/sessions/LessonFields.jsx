@@ -1,6 +1,5 @@
+import { professorName } from '@attendly/shared';
 import { useState } from 'react';
-
-const professorName = (p) => [p.title, p.firstName, p.lastName].filter(Boolean).join(' ');
 
 /** The different `pick(item)` objects ({ id, … }) of a list, in the order they first appear. */
 function distinct(items, pick) {

@@ -78,6 +78,34 @@ export function reviewRecord(recordId, decision, note) {
   return request(`/api/attendance/records/${encodeURIComponent(recordId)}/review`, json('POST', { decision, note }), 'Shqyrtimi dështoi.');
 }
 
+/**
+ * The students the logged-in professor banned from their sessions of the course.
+ * @returns {Promise<Array<{courseId: string, courseCode: string, professorId: string, professor: string,
+ *   studentId: string, reason: string, createdAt: string}>>}
+ */
+export function getBans(courseId) {
+  return request(`/api/attendance/courses/${encodeURIComponent(courseId)}/bans`);
+}
+
+/** Every ban of one student, in the same form (admin). */
+export function getStudentBans(studentId) {
+  return request(`/api/attendance/students/${encodeURIComponent(studentId)}/bans`);
+}
+
+export function banStudent(courseId, studentId, reason) {
+  return request(`/api/attendance/courses/${encodeURIComponent(courseId)}/bans`, json('POST', { studentId, reason }));
+}
+
+export async function liftBan({ courseId, professorId, studentId }) {
+  const path = [courseId, 'bans', professorId, studentId].map(encodeURIComponent).join('/');
+  await request(`/api/attendance/courses/${path}`, { method: 'DELETE' });
+}
+
+/** Whether the logged-in student is marked as behind on payment. @returns {Promise<boolean>} */
+export async function isPaymentOverdue() {
+  return (await request('/api/attendance/payment')).paymentOverdue;
+}
+
 /** The names to call now (at most a few). @returns {Promise<Array<{recordId: string, student: {firstName: string, lastName: string}}>>} */
 export function pickSpotCheck(sessionId) {
   return request(sessionUrl(sessionId, '/spot-check'), { method: 'POST' });

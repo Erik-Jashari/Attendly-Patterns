@@ -7,6 +7,8 @@ export const NotificationType = Object.freeze({
   JUSTIFICATION_REJECTED: 'JUSTIFICATION_REJECTED',
   SESSION_CANCELLED: 'SESSION_CANCELLED',
   ABSENCE_LIMIT: 'ABSENCE_LIMIT',
+  BANNED: 'BANNED',
+  BAN_LIFTED: 'BAN_LIFTED',
 });
 
 /** App pages a notification can open (Notification.link). Each role's page list uses these ids. */

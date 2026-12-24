@@ -1,3 +1,4 @@
+import { professorName } from '@attendly/shared';
 import { Database } from '../../common/database/prisma.client.js';
 
 const GROUP = { select: { id: true, name: true, direction: { select: { name: true } }, location: { select: { name: true } } } };
@@ -87,7 +88,7 @@ export class ReportsRepository {
   findProfessors(ids) {
     return this.#db.user.findMany({
       where: { id: { in: ids } },
-      select: { id: true, title: true, firstName: true, lastName: true },
+      select: { id: true, title: true, firstName: true, lastName: true, staffType: true },
     });
   }
 
@@ -122,14 +123,14 @@ export class ReportsRepository {
         code: true,
         name: true,
         maxAbsences: true,
-        professors: { select: { firstName: true, lastName: true }, orderBy: { lastName: 'asc' } },
+        professors: { select: { firstName: true, lastName: true, staffType: true }, orderBy: { lastName: 'asc' } },
         enrollments: { where: { status: 'ACTIVE' }, select: { studentId: true } },
       },
       orderBy: { code: 'asc' },
     });
     return courses.map(({ professors, enrollments, ...course }) => ({
       ...course,
-      professors: professors.map((p) => `${p.firstName} ${p.lastName}`),
+      professors: professors.map(professorName),
       studentIds: enrollments.map((e) => e.studentId),
     }));
   }

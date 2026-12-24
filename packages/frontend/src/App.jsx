@@ -1,4 +1,4 @@
-import { AppPage, UserRole } from '@attendly/shared';
+import { AppPage, UserRole, roleText } from '@attendly/shared';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import AdminAuditPage from './common/admin/AdminAuditPage.jsx';
 import AdminCoursesPage from './common/admin/AdminCoursesPage.jsx';
@@ -53,12 +53,6 @@ const PAGES = {
     { label: 'Grupet', Page: AdminGroupsPage },
     { label: 'Auditimi', Page: AdminAuditPage },
   ],
-};
-
-const ROLE_TEXT = {
-  [UserRole.STUDENT]: 'Student',
-  [UserRole.PROFESSOR]: 'Profesor',
-  [UserRole.ADMIN]: 'Administrator',
 };
 
 function App() {
@@ -126,7 +120,7 @@ function App() {
               <span>
                 {auth.user.firstName} {auth.user.lastName}
                 <br />
-                <span className="app-user-role">{ROLE_TEXT[auth.user.role] ?? auth.user.role}</span>
+                <span className="app-user-role">{roleText(auth.user)}</span>
               </span>
               {!mustChangePassword && <NotificationBell key={auth.user.id} onOpen={openPage} />}
               {!mustChangePassword && (

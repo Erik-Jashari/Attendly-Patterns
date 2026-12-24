@@ -1,8 +1,9 @@
 import { ReviewStatus } from '@attendly/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ScanCodeCollector } from '../sessions/ScanCodeCollector.js';
-import { confirmPasskey, getScanChallenge, registerPasskey, sendScan, startPasskey } from './attendance-api.js';
+import { confirmPasskey, getScanChallenge, isPaymentOverdue, registerPasskey, sendScan, startPasskey } from './attendance-api.js';
 import { confirmStudent } from './passkey.js';
+import PaymentWarning from './PaymentWarning.jsx';
 import { createQrReader } from './qr-reader.js';
 import { canHearRoom, reportRoomSignal } from './room-signal.js';
 import { locationSteps, signScan, watchLocation } from './scan-origin.js';
@@ -22,6 +23,7 @@ export default function ScanPage() {
   const [busy, setBusy] = useState(false); // the phone's prompt is open
   const [locationBlocked, setLocationBlocked] = useState(false); // stays visible after a refused scan
   const [message, setMessage] = useState(null);
+  const [paymentOverdue, setPaymentOverdue] = useState(false); // asked only after an accepted scan
   const [listening, setListening] = useState(false); // only in the Android app, after an accepted scan
 
   const scanning = step === 'camera';
@@ -34,6 +36,7 @@ export default function ScanPage() {
     const watch = watchLocation();
     locationRef.current = watch;
     setLocationBlocked(false);
+    setPaymentOverdue(false);
     setStep('locating');
     setMessage({ text: 'Duke marrë vendndodhjen…' });
     try {
@@ -110,6 +113,7 @@ export default function ScanPage() {
       if (record.checkOut) text = 'Dalja u shënua.';
       setLocationBlocked(false); // this class did not need it
       setMessage({ ok: true, text });
+      isPaymentOverdue().then(setPaymentOverdue, () => {}); // the scan is saved: a failure here changes nothing
       if (record.checkOut || !canHearRoom()) return; // leaving: the Bluetooth proof was for the first scan
       setListening(true);
       await reportRoomSignal(record.sessionId);
@@ -208,6 +212,7 @@ export default function ScanPage() {
           {message.text}
         </p>
       )}
+      {paymentOverdue && <PaymentWarning />}
       {listening && (
         <p className="muted" role="status">
           Telefoni po dëgjon për pak sekonda sinjalin Bluetooth të laptopit të profesorit dhe të telefonave afër, si provë që

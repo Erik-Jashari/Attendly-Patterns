@@ -1,3 +1,4 @@
+import { professorName } from '@attendly/shared';
 import { useState } from 'react';
 import GroupPicker from './GroupPicker.jsx';
 import { useScrollIntoView } from './useScrollIntoView.js';
@@ -118,8 +119,7 @@ export default function CourseForm({ course, semesters, professors, groups, onSa
           {professors.map((p) => (
             <label key={p.id}>
               <input type="checkbox" checked={form.professorIds.includes(p.id)} onChange={() => toggleProfessor(p.id)} />
-              {p.title ? `${p.title} ` : ''}
-              {p.firstName} {p.lastName}
+              {professorName(p)}
             </label>
           ))}
           {professors.length === 0 && <span className="muted">Nuk ka ende profesorë.</span>}

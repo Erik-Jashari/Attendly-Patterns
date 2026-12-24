@@ -43,6 +43,7 @@ export class AttendanceService extends IAttendanceService {
   #validator;
   #challenges;
   #visits;
+  #bans;
   #audit;
   #events;
   #now;
@@ -56,18 +57,21 @@ export class AttendanceService extends IAttendanceService {
    * @param {import('./ScanValidator.js').ScanValidator} deps.validator
    * @param {import('./ScanChallengeStore.js').ScanChallengeStore} deps.challenges shared with the ChallengeRule
    * @param {import('./VisitService.js').VisitService} deps.visits students who follow a lecture with another group
+   * @param {Pick<import('../../data/attendance/BanRepository.js').BanRepository, 'findByProfessor'>} [deps.bans]
+   *   banned students get no limit warning for the sessions they miss
    * @param {import('../audit/AuditService.js').AuditService} [deps.audit]
    * @param {{ publish(topic: string, type: string, data: object): unknown } | null} [deps.events]
    *   publisher of live events for the professor's page (EventHub in app.js)
    * @param {() => Date} [deps.now]
    */
-  constructor({ repository, sessions, validator, challenges, visits, audit = null, events = null, now = () => new Date() }) {
+  constructor({ repository, sessions, validator, challenges, visits, bans = null, audit = null, events = null, now = () => new Date() }) {
     super();
     this.#repository = repository;
     this.#sessions = sessions;
     this.#validator = validator;
     this.#challenges = challenges;
     this.#visits = visits;
+    this.#bans = bans;
     this.#audit = audit;
     this.#events = events;
     this.#now = now;
@@ -206,6 +210,10 @@ export class AttendanceService extends IAttendanceService {
   async getStudentRecords(studentId) {
     const records = await this.#repository.findWithSessions({ studentIds: [studentId] });
     return this.#visits.counted(records).map(withoutSession);
+  }
+
+  isPaymentOverdue(studentId) {
+    return this.#repository.isPaymentOverdue(studentId);
   }
 
   async getSessionRecords(sessionId, professorId) {
@@ -384,7 +392,7 @@ export class AttendanceService extends IAttendanceService {
     for (const { sessionId, studentId, status } of changes) {
       if (sessionId === session.id) continue;
       this.#publish(sessionId, SessionEventType.ATTENDANCE, { studentId, status });
-      if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded({ id: sessionId, courseId: session.courseId }, [studentId]);
+      if (status === AttendanceStatus.ABSENT) await this.#absencesRecorded(await this.#sessions.getSession(sessionId), [studentId]);
     }
     const here = changes.filter((c) => c.sessionId === session.id && c.status === AttendanceStatus.COVERED);
     return new Set(here.map(({ studentId }) => studentId));
@@ -429,10 +437,17 @@ export class AttendanceService extends IAttendanceService {
     }
   }
 
-  /** Notifies the listeners one by one; a failing one is logged and does not stop the others. */
+  /**
+   * Notifies the listeners one by one; a failing one is logged and does not stop the others. They do not hear
+   * about students the session's professor banned: their absences count, but nobody is warned.
+   */
   async #absencesRecorded(session, studentIds) {
     if (studentIds.length === 0) return;
-    const event = { sessionId: session.id, courseId: session.courseId, studentIds: [...studentIds] };
+    const bans = (await this.#bans?.findByProfessor(session.courseId, session.professorId)) ?? [];
+    const banned = new Set(bans.map((ban) => ban.studentId));
+    const heard = studentIds.filter((id) => !banned.has(id));
+    if (heard.length === 0) return;
+    const event = { sessionId: session.id, courseId: session.courseId, studentIds: heard };
     for (const listener of this.#absenceListeners) {
       try {
         await listener.onAbsencesRecorded(event);

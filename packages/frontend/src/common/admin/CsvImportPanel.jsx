@@ -3,9 +3,9 @@ import { useState } from 'react';
 /**
  * Pick a CSV file and send its text. Shows the per-line errors (nothing was saved) or `renderResult`.
  * @param {{title: string, help: React.ReactNode, onImport: (csv: string) => Promise<{errors: {line?: number, message: string}[]}>,
- *          renderResult?: (result: object) => React.ReactNode, children?: React.ReactNode}} props
+ *          renderResult?: (result: object) => React.ReactNode, submitText?: string, children?: React.ReactNode}} props
  */
-export default function CsvImportPanel({ title, help, onImport, renderResult, children }) {
+export default function CsvImportPanel({ title, help, onImport, renderResult, submitText = 'Importo', children }) {
   const [file, setFile] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -37,7 +37,7 @@ export default function CsvImportPanel({ title, help, onImport, renderResult, ch
       {children}
       <div className="admin-actions admin-wide">
         <button type="submit" disabled={!file || busy}>
-          {busy ? 'Duke importuar…' : 'Importo'}
+          {busy ? 'Duke lexuar…' : submitText}
         </button>
       </div>
       {error && <p className="alert alert-error admin-wide">{error}</p>}

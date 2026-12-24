@@ -1,4 +1,4 @@
-import { UserRole } from '@attendly/shared';
+import { StaffType, UserRole } from '@attendly/shared';
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth/auth-guard.js';
 
@@ -14,6 +14,8 @@ const userFields = {
   program: optional(120),
   yearOfStudy: z.number().int().min(1).max(6).nullish(),
   homeGroupId: optional(64),
+  paymentOverdue: z.boolean().optional(),
+  staffType: z.enum(Object.values(StaffType)).optional(),
   title: optional(40),
   department: optional(120),
   departmentId: optional(64),
@@ -33,6 +35,7 @@ export const AdminUserSchemas = Object.freeze({
   create: z.object({ ...userFields, role, withPassword: z.boolean().default(true) }),
   update: z.object(userFields).partial(),
   importQuery: z.object({ passwords: z.enum(['true', 'false']).default('false') }),
+  paymentQuery: z.object({ overdue: z.enum(['true', 'false']), preview: z.enum(['true', 'false']).default('true') }),
 });
 
 /** /api/admin/users */
@@ -90,6 +93,17 @@ export class AdminUsersController {
   unlinkIdentity = async (req, res) => {
     const provider = String(req.params.provider).toUpperCase();
     res.json(await this.#service.unlinkIdentity(AuthGuard.actor(req), req.params.id, provider));
+  };
+
+  /** POST text/csv (?overdue=true|false&preview=false) → {changed, unchanged, errors[]}; saves only with preview=false */
+  importPaymentMarks = async (req, res) => {
+    if (typeof req.body !== 'string' || !req.body.trim()) {
+      res.status(400).json({ error: 'Dërgoni skedarin CSV.' });
+      return;
+    }
+    const { overdue, preview } = req.validQuery;
+    const options = { overdue: overdue === 'true', preview: preview === 'true' };
+    res.json(await this.#service.importPaymentMarks(AuthGuard.actor(req), req.body, options));
   };
 
   /** POST text/csv (?passwords=true) → {created, errors[], credentials[]} */

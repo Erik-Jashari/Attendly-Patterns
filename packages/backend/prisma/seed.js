@@ -1,14 +1,41 @@
-/* global process, console */
-// Development data for manual testing. Safe to run again: it resets the test session.
-// Every account logs in as <id>@attendly.test with the password below.
+/* global process, console, URL */
+// Test data for development and for the hosted demo (docs/hosting.md). Safe to run again: it resets the test sessions.
+// Every account logs in as <id>@attendly.test. The password is the one in the README, or the account's line in
+// SEED_PASSWORDS ("<id>=<password>" per line; "dev-others" is for every account without a line of its own).
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { TimetableSessionFactory } from '../src/business/sessions/TimetableSessionFactory.js';
 import { Database } from '../src/common/database/prisma.client.js';
 
 if (process.env.NODE_ENV === 'production') throw new Error('The seed is for development only.');
 
 const db = Database.getClient();
-const passwordHash = await bcrypt.hash('attendly123', 10);
+
+const README_PASSWORD = 'attendly123';
+const passwords = new Map(
+  (process.env.SEED_PASSWORDS ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.includes('='))
+    .map((line) => [line.slice(0, line.indexOf('=')).trim(), line.slice(line.indexOf('=') + 1).trim()]),
+);
+const passwordOf = (id) => passwords.get(id) || passwords.get('dev-others') || README_PASSWORD;
+
+// On a public address nobody may keep the README password. Checked before anything is saved.
+const ACCOUNTS = [
+  'dev-admin', 'dev-professor', 'dev-professor-2', 'dev-assistant',
+  'dev-student', 'dev-student-2', 'dev-student-3', 'dev-g1a', 'dev-g6a', 'dev-g2a', 'dev-gfe',
+];
+const LOCAL_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
+const hosted = Boolean(process.env.PUBLIC_URL) && !LOCAL_HOST.test(new URL(process.env.PUBLIC_URL).hostname);
+if (hosted) {
+  const open = ACCOUNTS.filter((id) => passwordOf(id) === README_PASSWORD);
+  if (open.length > 0) {
+    console.error(`Nothing was saved. This site is public, so these accounts need a password in SEED_PASSWORDS: ${open.join(', ')}.`);
+    console.error('See "Reset the demo data" in docs/hosting.md.');
+    process.exit(1);
+  }
+}
+const hashes = new Map(await Promise.all(ACCOUNTS.map(async (id) => [id, await bcrypt.hash(passwordOf(id), 10)])));
 
 const upsert = (model, data) =>
   db[model].upsert({ where: { id: data.id }, create: data, update: data });
@@ -19,15 +46,13 @@ const person = (id, firstName, lastName, role, extra = {}) => ({
   lastName,
   role,
   email: `${id}@attendly.test`,
-  passwordHash,
+  passwordHash: hashes.get(id),
   isActive: true,
   mustChangePassword: false,
   failedLoginAttempts: 0,
   lockedUntil: null,
-  // 2FA off again: an admin sets it up at the next login (MFA_REQUIRED_ROLES).
-  totpSecret: null,
-  totpEnabled: false,
-  totpLastStep: null,
+  // 2FA off again: an admin sets it up at the next login (MFA_REQUIRED_ROLES). On a public address it stays on.
+  ...(!hosted && { totpSecret: null, totpEnabled: false, totpLastStep: null }),
   ...extra,
 });
 
@@ -104,6 +129,7 @@ await upsert('room', { id: 'dev-room-a1', name: 'A1', locationId: ferizaj, capac
 await upsert('room', { id: 'dev-room-b2', name: 'B2', locationId: dukagjini, capacity: 80 });
 await upsert('room', { id: 'dev-room-d101', name: 'D101', locationId: dukagjini, capacity: 80 });
 await upsert('room', { id: 'dev-room-d102', name: 'D102', locationId: dukagjini, capacity: 40 });
+await upsert('room', { id: 'dev-room-d103', name: 'D103', locationId: dukagjini, capacity: 40 });
 await upsert('room', { id: 'dev-room-f-d101', name: 'D101', locationId: ferizaj, capacity: 40 });
 
 const course = {
@@ -146,6 +172,10 @@ for (const studentId of ['dev-student', 'dev-student-2', 'dev-student-3']) {
     update: { status: 'ACTIVE', enrolledAt: enrolledAt[studentId] },
   });
 }
+
+/** A visit that is about to be deleted no longer covers the missed session: that one is an absence again. */
+const uncover = (sessionId) =>
+  db.attendanceRecord.updateMany({ where: { coveredBy: { sessionId } }, data: { status: 'ABSENT', coveredById: null } });
 
 // Forget the previous test run.
 const sessionId = { in: ['dev-session', 'dev-session-b2'] };
@@ -333,13 +363,30 @@ await groupSlot('dev-slot-dss-thu', 4, '10:00', '11:30', 'dev-room-d101', 'dev-d
 await groupSlot('dev-slot-dss-fri', 5, '10:00', '11:30', 'dev-room-f-d101', 'dev-dss', 'dev-professor-2', ['GFE']);
 await groupSlot('dev-slot-java', 3, '10:00', '11:30', 'dev-room-d102', 'dev-java', 'dev-professor-2', ['G1a', 'G6a']);
 await groupSlot('dev-slot-java-ex', 3, '11:45', '12:30', 'dev-room-d102', 'dev-java-ex', 'dev-assistant', ['G1a', 'G6a']);
-// Sessions generated before the assistant took over the exercises.
-await db.classSession.updateMany({ where: { timetableSlotId: 'dev-slot-java-ex', status: 'SCHEDULED' }, data: { professorId: 'dev-assistant' } });
 
-// Start again from no scans in the sessions below. The covered records go first: they point to a visit.
-const groupSessionIds = { in: ['dev-dss-tue', 'dev-dss-thu', 'dev-dss-fri', 'dev-dss-today'] };
+// Sessions already generated from the lessons above follow them: the exercises now belong to the assistant, and
+// sessions generated while the server ran in UTC started an hour late.
+const generated = await db.classSession.findMany({
+  where: { timetableSlotId: { startsWith: 'dev-slot-' }, status: 'SCHEDULED', moveId: null, date: { gte: today } },
+  include: { timetableSlot: true },
+});
+for (const { id, date, timetableSlot } of generated) {
+  await db.classSession.update({
+    where: { id },
+    data: {
+      professorId: timetableSlot.professorId,
+      startTime: TimetableSessionFactory.at(date, timetableSlot.startTime),
+      endTime: TimetableSessionFactory.at(date, timetableSlot.endTime),
+    },
+  });
+}
+
+// Start again from no scans in the sessions below.
+const groupSessionIds = {
+  in: ['dev-dss-tue', 'dev-dss-thu', 'dev-dss-fri', 'dev-dss-today', 'dev-dss-today-2', 'dev-java-ex-today'],
+};
 await db.justification.deleteMany({ where: { sessionId: groupSessionIds } });
-await db.attendanceRecord.deleteMany({ where: { sessionId: groupSessionIds, coveredById: { not: null } } });
+await uncover(groupSessionIds);
 await db.attendanceRecord.deleteMany({ where: { sessionId: groupSessionIds } });
 await db.scanAttempt.deleteMany({ where: { sessionId: groupSessionIds } });
 await db.qrToken.deleteMany({ where: { sessionId: groupSessionIds } });
@@ -402,6 +449,13 @@ await groupSession(
   { ...testSession('dev-dss-today', 'dev-room-d101'), courseId: 'dev-dss', professorId: 'dev-professor-2' },
   ['G1a', 'G2a'],
 );
+// The same course today with the other professor: dev-g2a is banned from the session above and may scan here.
+await groupSession({ ...testSession('dev-dss-today-2', 'dev-room-d103'), courseId: 'dev-dss' }, ['G6a']);
+// The assistant's exercises today.
+await groupSession(
+  { ...testSession('dev-java-ex-today', 'dev-room-d102'), courseId: 'dev-java-ex', professorId: 'dev-assistant' },
+  ['G1a', 'G6a'],
+);
 
 // DEV101 is moved next week only: from Monday 10:00 in A1 to Tuesday 14:00 in B2.
 const nextWeek = (dayOffset, hour = 0, minute = 0) =>
@@ -444,8 +498,8 @@ await db.classSession.create({
 await db.notification.deleteMany({ where: { userId: { startsWith: 'dev-' } } });
 
 await Database.disconnect();
-console.log(`Seeded: one session for today, one closed two days ago and ${historyIds.length} closed in the last weeks.`);
-console.log('Log in (password: attendly123) as');
+console.log(`Seeded: five sessions for today, one closed two days ago and ${historyIds.length} closed in the last weeks.`);
+console.log(`Log in (password: ${passwords.size > 0 ? 'from SEED_PASSWORDS' : README_PASSWORD}) as`);
 console.log('dev-admin@attendly.test, dev-professor@attendly.test or dev-student@attendly.test.');
 console.log('With groups: dev-professor-2, dev-assistant, dev-g1a, dev-g6a, dev-g2a and dev-gfe (@attendly.test).');
-console.log('The admin must set up 2FA (an authenticator app) at the first login.');
+console.log(`The admin must set up 2FA (an authenticator app) at the first login.${hosted ? ' If it was on before, it still is.' : ''}`);

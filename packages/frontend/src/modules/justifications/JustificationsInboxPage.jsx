@@ -1,4 +1,4 @@
-import { JustificationStatus } from '@attendly/shared';
+import { JustificationStatus, professorName } from '@attendly/shared';
 import { useCallback, useEffect, useState } from 'react';
 import {
   approveJustification,
@@ -156,7 +156,7 @@ function InboxItem({ justification: j, onApprove, onReject }) {
       {!pending && (
         <p className="jf-comment">
           Vendosur më {formatDateTime(j.reviewedAt)}
-          {j.reviewer && ` nga ${j.reviewer.firstName} ${j.reviewer.lastName}`}
+          {j.reviewer && ` nga ${professorName(j.reviewer)}`}
           {j.reviewComment && (
             <>
               <br />

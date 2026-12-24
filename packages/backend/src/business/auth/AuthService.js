@@ -230,8 +230,8 @@ export class AuthService {
   }
 
   /** What the frontend may know about the logged-in user (never the hash or 2FA secret). */
-  static publicUser({ id, firstName, lastName, email, role, mustChangePassword = false }) {
-    return { id, firstName, lastName, email, role, mustChangePassword };
+  static publicUser({ id, firstName, lastName, email, role, staffType, mustChangePassword = false }) {
+    return { id, firstName, lastName, email, role, staffType, mustChangePassword };
   }
 
   async #setPassword(user, password, mustChangePassword = false) {

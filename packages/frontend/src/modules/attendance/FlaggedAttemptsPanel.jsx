@@ -10,7 +10,7 @@ function formatTime(value) {
 
 /**
  * Scan attempts of the session that look like cheating: a phone already registered to another
- * student, the student's account on another phone, or a scan from outside the room.
+ * student, the student's account on another phone, a scan from outside the room, or a banned student.
  * Shown only when there is at least one. Reloads when the server reports a new one (live events).
  */
 export default function FlaggedAttemptsPanel({ sessionId }) {

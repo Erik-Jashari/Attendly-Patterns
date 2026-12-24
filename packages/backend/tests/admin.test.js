@@ -54,6 +54,7 @@ function userAdmin({ existing = [] } = {}) {
   const created = [];
   const revoked = [];
   const users = new Map([
+    ['s0', { id: 's0', role: 'STUDENT', studentNumber: '8', paymentOverdue: true }],
     ['s1', { id: 's1', role: 'STUDENT', email: 's1@x.net', isActive: true, firstName: 'S', lastName: 'One', studentNumber: '9' }],
     ['p1', { id: 'p1', role: 'PROFESSOR', email: 'p1@x.net', isActive: true, firstName: 'P', lastName: 'One' }],
   ]);
@@ -67,6 +68,11 @@ function userAdmin({ existing = [] } = {}) {
     },
     findById: async (id) => users.get(id) ?? null,
     update: async (id, data) => Object.assign(users.get(id), data),
+    findStudentsByNumber: async (numbers) => [...users.values()].filter((u) => u.role === 'STUDENT' && numbers.includes(u.studentNumber)),
+    setPaymentOverdue: async (ids, paymentOverdue) => {
+      for (const id of ids) Object.assign(users.get(id), { paymentOverdue });
+      return ids.length;
+    },
   };
   const auth = {
     hashPassword: async (password) => `hash:${password}`,
@@ -83,7 +89,7 @@ function userAdmin({ existing = [] } = {}) {
   };
   const groupEnrollments = { updateStudents: async (ids) => moved.push(...ids) };
   const service = new UserAdminService({ users: repo, auth, audit: log, attendance, structure, groupEnrollments });
-  return { service, created, revoked, log, devices, moved };
+  return { service, created, revoked, log, devices, moved, users };
 }
 
 describe('UserAdminService', () => {
@@ -141,6 +147,31 @@ describe('UserAdminService', () => {
     const professor = await service.update(admin, 'p1', { departmentId: 'd1', department: 'text', homeGroupId: 'g1a' });
     assert.deepEqual([professor.departmentId, professor.department, professor.homeGroupId], ['d1', null, null]);
     assert.deepEqual(moved, []);
+  });
+
+  test('staff type: only for a professor, who is a professor unless the admin picks assistant', async () => {
+    const { service } = userAdmin();
+    assert.equal((await service.update(admin, 'p1', {})).staffType, 'PROFESSOR');
+    assert.equal((await service.update(admin, 'p1', { staffType: 'ASSISTANT' })).staffType, 'ASSISTANT');
+    assert.equal((await service.update(admin, 'p1', { title: 'Dr.' })).staffType, 'ASSISTANT', 'other changes keep it');
+    assert.equal((await service.update(admin, 's1', { staffType: 'ASSISTANT' })).staffType, 'PROFESSOR');
+    assert.equal((await service.update(admin, 'p1', { paymentOverdue: true })).paymentOverdue, false);
+  });
+
+  test('payment marks by CSV: the preview only counts, an unknown number stops everything', async () => {
+    const { service, users, log } = userAdmin();
+    const csv = 'Numri i studentit\n9\n8\n';
+    assert.deepEqual(await service.importPaymentMarks(admin, csv, { overdue: true, preview: true }), { changed: 1, unchanged: 1, errors: [] });
+    assert.deepEqual([users.get('s1').paymentOverdue, log.entries.length], [undefined, 0]);
+
+    const bad = await service.importPaymentMarks(admin, `${csv}77\n`, { overdue: true, preview: false });
+    assert.deepEqual([bad.changed, bad.errors.map((e) => e.line), users.get('s1').paymentOverdue], [0, [4], undefined]);
+
+    assert.equal((await service.importPaymentMarks(admin, csv, { overdue: true, preview: false })).changed, 1);
+    assert.equal(users.get('s1').paymentOverdue, true);
+    assert.deepEqual(log.entries[0].details, { count: 1, overdue: true });
+    assert.equal((await service.importPaymentMarks(admin, csv, { overdue: false, preview: false })).changed, 2);
+    await assert.rejects(service.importPaymentMarks(admin, 'emri\nA\n', { overdue: true, preview: true }), InvalidInputError);
   });
 
   test('import with groups: by name in any case; the location or year is needed when the name repeats', async () => {

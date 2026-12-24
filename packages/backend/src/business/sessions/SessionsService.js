@@ -8,6 +8,7 @@ import {
   SessionEventType,
   SessionStatus,
   UserRole,
+  professorName,
   sessionTopic,
 } from '@attendly/shared';
 import {
@@ -695,7 +696,7 @@ function slotView(slot) {
     courseCode: slot.course.code,
     courseName: slot.course.name,
     professorId: slot.professorId,
-    professorName: [professor.title, professor.firstName, professor.lastName].filter(Boolean).join(' '),
+    professorName: professorName(professor),
     roomId: slot.roomId,
     roomName: slot.room.name,
     locationId: slot.room.location?.id ?? null,

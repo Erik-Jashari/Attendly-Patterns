@@ -1,5 +1,7 @@
 import { LimitStatus } from '@attendly/shared';
 import { useEffect, useState } from 'react';
+import { isPaymentOverdue } from '../attendance/attendance-api.js';
+import PaymentWarning from '../attendance/PaymentWarning.jsx';
 import { LIMIT_COLOR, STATUS_TEXT, formatDate } from './labels.js';
 import { getMyOverview } from './reports-api.js';
 
@@ -23,12 +25,16 @@ function warningText(course) {
 export default function MyAttendancePage() {
   const [courses, setCourses] = useState(null);
   const [error, setError] = useState(null);
+  const [paymentOverdue, setPaymentOverdue] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     getMyOverview()
       .then((list) => !cancelled && setCourses(list))
       .catch((err) => !cancelled && setError(err.message));
+    isPaymentOverdue()
+      .then((overdue) => !cancelled && setPaymentOverdue(overdue))
+      .catch(() => {}); // a missing connection already shows as the error above
     return () => {
       cancelled = true;
     };
@@ -37,6 +43,7 @@ export default function MyAttendancePage() {
   return (
     <section>
       <h2>Prezenca ime</h2>
+      {paymentOverdue && <PaymentWarning />}
 
       {courses === null && !error && <p>Duke ngarkuar…</p>}
       {error && (

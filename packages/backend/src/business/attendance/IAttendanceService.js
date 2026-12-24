@@ -46,6 +46,14 @@ export class IAttendanceService {
     throw new Error('Not implemented');
   }
 
+  /**
+   * Whether the admin marked the student as behind on payment. Only for the student: it never refuses a scan and
+   * is never given to a professor. @returns {Promise<boolean>}
+   */
+  isPaymentOverdue(studentId) {
+    throw new Error('Not implemented');
+  }
+
   getSessionRecords(sessionId, professorId) {
     throw new Error('Not implemented');
   }

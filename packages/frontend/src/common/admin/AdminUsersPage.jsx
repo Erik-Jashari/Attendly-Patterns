@@ -1,6 +1,9 @@
+import { UserRole, roleText } from '@attendly/shared';
 import { useEffect, useState } from 'react';
 import { adminApi, downloadText, formatDateTime, ROLE_LABELS } from './admin-api.js';
 import CsvImportPanel from './CsvImportPanel.jsx';
+import PaymentMarksPanel from './PaymentMarksPanel.jsx';
+import StudentBans from './StudentBans.jsx';
 import UserAccountActions from './UserAccountActions.jsx';
 import UserForm from './UserForm.jsx';
 import './admin.css';
@@ -16,7 +19,7 @@ export default function AdminUsersPage() {
   const [data, setData] = useState(null);
   const [structure, setStructure] = useState({ groups: [], departments: [] }); // the lists of the form
   const [error, setError] = useState(null);
-  const [panel, setPanel] = useState(null); // 'create' | 'import' | {edit: user id}
+  const [panel, setPanel] = useState(null); // 'create' | 'import' | 'payment' | {edit: user id}
   const [secret, setSecret] = useState(null); // {who, password}: shown once
   const [reload, setReload] = useState(0);
 
@@ -103,6 +106,9 @@ export default function AdminUsersPage() {
           <button type="button" className="btn-secondary" onClick={() => setPanel(panel === 'import' ? null : 'import')}>
             Importo studentë (CSV)
           </button>
+          <button type="button" className="btn-secondary" onClick={() => setPanel(panel === 'payment' ? null : 'payment')}>
+            Vonesat në pagesë (CSV)
+          </button>
         </div>
       </div>
 
@@ -120,10 +126,12 @@ export default function AdminUsersPage() {
       {error && <p className="alert alert-error">{error}</p>}
       {editing && (
         <UserForm key={editing.id} {...structure} user={editing} onSave={(body) => handleUpdate(editing.id, body)} onCancel={() => setPanel(null)}>
+          {editing.role === UserRole.STUDENT && <StudentBans studentId={editing.id} />}
           <UserAccountActions user={editing} on={accountActions(editing)} />
         </UserForm>
       )}
       {panel === 'import' && <StudentImport onDone={refresh} />}
+      {panel === 'payment' && <PaymentMarksPanel onDone={refresh} />}
 
       <div className="admin-toolbar">
         <label>
@@ -216,11 +224,12 @@ function UserRow({ user, selected, onManage }) {
           {user.homeGroup && ` · ${user.homeGroup.name}`}
         </div>
       </td>
-      <td>{ROLE_LABELS[user.role] ?? user.role}</td>
+      <td>{roleText(user)}</td>
       <td>
         <div className="admin-badges">
           <span className={`badge ${user.isActive ? 'badge-ok' : 'badge-danger'}`}>{user.isActive ? 'Aktiv' : 'Joaktiv'}</span>
           {locked && <span className="badge badge-warn">I bllokuar</span>}
+          {user.paymentOverdue && <span className="badge badge-warn">Vonesë në pagesë</span>}
           {user.mustChangePassword && <span className="badge badge-warn">Fjalëkalim i përkohshëm</span>}
         </div>
       </td>

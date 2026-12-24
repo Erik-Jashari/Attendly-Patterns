@@ -2,8 +2,10 @@ import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevel, Pr
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import { changeRecord, getProximity, getSessionRoster, markStudent } from './attendance-api.js';
+import BanControl from './BanControl.jsx';
 import FlaggedAttemptsPanel from './FlaggedAttemptsPanel.jsx';
 import ReviewPanel from './ReviewPanel.jsx';
+import { useBans } from './useBans.js';
 import './LiveAttendanceList.css';
 
 /** Several changes close together (e.g. a class scanning at once) cause one reload. */
@@ -54,11 +56,12 @@ function origin(record) {
  * `onCountChange(own, guests)` (optional) gets the number of marked students after every reload, those of
  * the session's groups and those of other groups, e.g. for the live counter of the projector view.
  */
-export default function LiveAttendanceList({ sessionId, onCountChange }) {
+export default function LiveAttendanceList({ sessionId, courseId, onCountChange }) {
   const [roster, setRoster] = useState(null);
   const [signals, setSignals] = useState(new Map()); // Bluetooth evidence by studentId
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // studentId of the open editor
+  const { bans, reload: reloadBans, error: bansError } = useBans(courseId);
 
   const load = useCallback(async () => {
     try {
@@ -127,6 +130,15 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
             {row.record ? 'Ndrysho' : 'Shëno'}
           </button>
         )}
+        {bans && (
+          <BanControl
+            courseId={courseId}
+            studentId={row.student.id}
+            name={`${row.student.firstName} ${row.student.lastName}`}
+            ban={bans.get(row.student.id)}
+            onChanged={reloadBans}
+          />
+        )}
       </div>
       {editing === row.student.id && (
         <RecordEditor row={row} onSave={(status, note) => save(row, status, note)} onCancel={() => setEditing(null)} />
@@ -141,7 +153,7 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
         {roster && <span className="muted"> / {own.length}</span>}
         {markedCount > ownMarked && <span className="muted"> + {markedCount - ownMarked} nga grupe të tjera</span>}
       </h3>
-      {error && <p className="alert alert-error">{error}</p>}
+      {(error ?? bansError) && <p className="alert alert-error">{error ?? bansError}</p>}
       {roster && markedCount === 0 && <p className="muted">Ende nuk ka skanuar asnjë student.</p>}
       <ReviewPanel rows={toReview} onReviewed={load} />
       {groups.length === 0 && <StudentRows rows={own} renderRow={renderRow} />}

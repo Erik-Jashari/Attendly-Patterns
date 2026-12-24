@@ -3,7 +3,7 @@
 //  - The refresh token is an httpOnly cookie that only the browser sends, only to /api/auth.
 // After a page reload refreshSession() gets a new access token with the cookie.
 
-/** @typedef {{id: string, firstName: string, lastName: string, email: string, role: string, mustChangePassword: boolean}} AuthUser */
+/** @typedef {{id: string, firstName: string, lastName: string, email: string, role: string, staffType: string, mustChangePassword: boolean}} AuthUser */
 /** @typedef {{token: string, user: AuthUser}} AuthSession */
 /** The password was right, but a 2FA code comes next. setup = the authenticator app is not set up yet. */
 /** @typedef {{mfaRequired: true, setup: boolean, mfaToken: string}} MfaChallenge */

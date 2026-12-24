@@ -50,6 +50,9 @@ export const adminApi = {
   unlinkIdentity: (userId, provider) => request(`/users/${id(userId)}/identities/${id(provider)}`, { method: 'DELETE' }),
   importStudents: (csv, withPasswords) => request(`/users/import${query({ passwords: withPasswords })}`, { method: 'POST', csv }),
 
+  /** @returns {Promise<{changed: number, unchanged: number, errors: object[]}>} with preview nothing is saved */
+  importPaymentMarks: (csv, { overdue, preview }) => request(`/users/payment-marks${query({ overdue, preview })}`, { method: 'POST', csv }),
+
   listCourses: () => request('/courses'),
   createCourse: (body) => request('/courses', { method: 'POST', body }),
   updateCourse: (courseId, body) => request(`/courses/${id(courseId)}`, { method: 'PATCH', body }),

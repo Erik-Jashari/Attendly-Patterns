@@ -26,6 +26,7 @@ export const AuditAction = Object.freeze({
   USER_IDENTITY_UNLINKED: 'admin.user.unlink_identity',
   USER_DEVICE_RESET: 'admin.user.reset_device',
   USER_MFA_RESET: 'admin.user.reset_mfa',
+  PAYMENT_MARKED: 'admin.user.payment',
   COURSE_CREATED: 'admin.course.create',
   COURSE_UPDATED: 'admin.course.update',
   STUDENTS_ENROLLED: 'admin.course.enroll',
@@ -60,6 +61,8 @@ export const AuditAction = Object.freeze({
   ATTENDANCE_CHANGED: 'attendance.change',
   ATTENDANCE_REVIEWED: 'attendance.review',
   SPOT_CHECK: 'attendance.spot_check',
+  STUDENT_BANNED: 'attendance.ban',
+  BAN_LIFTED: 'attendance.ban_lift',
 
   JUSTIFICATION_SUBMITTED: 'justification.submit',
   JUSTIFICATION_APPROVED: 'justification.approve',

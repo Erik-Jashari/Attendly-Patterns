@@ -17,7 +17,7 @@ const FIELDS = Object.freeze({
   documentType: true,
   student: { select: { firstName: true, lastName: true, studentNumber: true, homeGroup: { select: { id: true, name: true } } } },
   course: { select: { code: true, name: true } },
-  reviewer: { select: { firstName: true, lastName: true } },
+  reviewer: { select: { firstName: true, lastName: true, staffType: true } },
 });
 
 /** Only class of the justifications module that talks to the database. */

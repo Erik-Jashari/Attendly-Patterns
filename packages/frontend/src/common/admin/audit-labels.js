@@ -24,6 +24,7 @@ const ACTION_TEXT = {
   'admin.user.unlink_identity': 'Shkëputi një llogari Microsoft/Google',
   'admin.user.reset_device': 'Rivendosi pajisjen e një studenti',
   'admin.user.reset_mfa': 'Rivendosi 2FA të një përdoruesi',
+  'admin.user.payment': 'Ndryshoi shënimin e pagesës me CSV',
   'admin.course.create': 'Shtoi një lëndë',
   'admin.course.update': 'Ndryshoi një lëndë',
   'admin.course.enroll': 'Regjistroi studentë në një lëndë',
@@ -58,6 +59,8 @@ const ACTION_TEXT = {
   'attendance.change': 'Ndryshoi një prezencë',
   'attendance.review': 'Shqyrtoi një skanim',
   'attendance.spot_check': 'Thirri studentë me emër',
+  'attendance.ban': 'Përjashtoi një student nga seancat',
+  'attendance.ban_lift': 'Hoqi përjashtimin e një studenti',
 
   'justification.submit': 'Dërgoi një arsyetim',
   'justification.approve': 'Miratoi një arsyetim',

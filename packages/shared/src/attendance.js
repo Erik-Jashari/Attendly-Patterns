@@ -133,10 +133,20 @@ export const SPOT_CHECK_SIZE = 3;
 /** Days a student has to register a phone (from the semester start or their enrollment); later ones go to review. */
 export const DEVICE_REGISTRATION_DAYS = 14;
 
+/** Length of the reason for a ban. */
+export const BAN_REASON_MIN = 3;
+export const BAN_REASON_MAX = 300;
+
+/** What a banned student sees when they scan. @param {{professor: string, reason: string}} ban */
+export function banMessage({ professor, reason }) {
+  return `Nuk mund të skanoni: jeni përjashtuar nga seancat e kësaj lënde me ${professor}. Arsyeja: ${reason}`;
+}
+
 export const ScanRejectReason = Object.freeze({
   INVALID_TOKEN: 'INVALID_TOKEN',
   NOT_ACTIVE: 'NOT_ACTIVE',
   NOT_ENROLLED: 'NOT_ENROLLED',
+  BANNED: 'BANNED',
   ALREADY_SCANNED: 'ALREADY_SCANNED',
   LOCATION_REQUIRED: 'LOCATION_REQUIRED',
   LOCATION_INACCURATE: 'LOCATION_INACCURATE',
@@ -155,6 +165,7 @@ export const ScanRejectMessages = Object.freeze({
   INVALID_TOKEN: 'Kodi QR ka skaduar ose nuk vlen, skanoni përsëri.',
   NOT_ACTIVE: 'Llogaria juaj nuk është aktive.',
   NOT_ENROLLED: 'Nuk jeni i regjistruar në këtë lëndë.',
+  BANNED: 'Jeni përjashtuar nga këto seanca.', // BanRule answers with banMessage() instead
   ALREADY_SCANNED: 'Prezenca juaj për këtë seancë është shënuar tashmë.',
   LOCATION_REQUIRED: 'Kjo lëndë kërkon vendndodhjen. Lejoni qasjen në vendndodhje dhe provoni përsëri.',
   LOCATION_INACCURATE:
@@ -176,6 +187,7 @@ export const ScanRejectLabels = Object.freeze({
   INVALID_TOKEN: 'Kod i pavlefshëm',
   NOT_ACTIVE: 'Llogari joaktive',
   NOT_ENROLLED: 'I paregjistruar',
+  BANNED: 'I përjashtuar',
   ALREADY_SCANNED: 'Skanim i dyfishtë',
   LOCATION_REQUIRED: 'Pa vendndodhje',
   LOCATION_INACCURATE: 'Vendndodhje e pasaktë',

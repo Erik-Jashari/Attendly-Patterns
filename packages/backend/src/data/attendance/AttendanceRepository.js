@@ -1,8 +1,9 @@
+import { professorName } from '@attendly/shared';
 import { Database } from '../../common/database/prisma.client.js';
 
 const STUDENT_NAME = { select: { firstName: true, lastName: true } };
 const MARKED_BY = { select: { firstName: true, lastName: true } };
-const PROFESSOR = { select: { firstName: true, lastName: true, title: true } };
+const PROFESSOR = { select: { firstName: true, lastName: true, title: true, staffType: true } };
 const GROUP = { select: { id: true, name: true, direction: { select: { name: true } }, location: { select: { name: true } } } };
 
 /** The session of a record as the visit rules need it, and the visit that covers the record. */
@@ -19,13 +20,11 @@ const COVERED_BY = {
   },
 };
 
-const fullName = ({ title, firstName, lastName }) => [title, firstName, lastName].filter(Boolean).join(' ');
-
 /** `coveredWith`: with which groups and professor, and when, a COVERED session was followed; null otherwise. */
 function withVisit({ coveredBy, ...record }) {
   const visit = coveredBy?.session;
   const coveredWith = visit
-    ? { groups: visit.groups.map(({ group }) => group.name).sort(), professor: fullName(visit.professor), date: visit.date }
+    ? { groups: visit.groups.map(({ group }) => group.name).sort(), professor: professorName(visit.professor), date: visit.date }
     : null;
   return { ...record, coveredWith };
 }
@@ -182,7 +181,8 @@ export class AttendanceRepository {
       const counts = new Map();
       for (const { professor, groups } of sessions) {
         if (!groups.some((g) => g.groupId === groupId)) continue;
-        counts.set(fullName(professor), (counts.get(fullName(professor)) ?? 0) + 1);
+        const name = professorName(professor);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       const [first] = [...counts].sort((a, b) => b[1] - a[1]);
       if (first) usual.set(groupId, first[0]);
@@ -197,6 +197,11 @@ export class AttendanceRepository {
       select: { homeGroup: { select: { id: true, name: true } } },
     });
     return student?.homeGroup ?? null;
+  }
+
+  async isPaymentOverdue(studentId) {
+    const student = await this.#db.user.findUnique({ where: { id: studentId }, select: { paymentOverdue: true } });
+    return Boolean(student?.paymentOverdue);
   }
 
   findStudent(studentId) {

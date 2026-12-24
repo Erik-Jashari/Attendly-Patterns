@@ -708,6 +708,55 @@ paths:
         '200': { description: The names, content: { application/json: { example: [{ recordId: '…', student: { firstName: 'Arta', lastName: 'Krasniqi' } }] } } }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /api/attendance/payment:
+    get:
+      tags: [attendance]
+      summary: Whether the logged-in student is marked as behind on payment (never refuses a scan)
+      responses:
+        '200': { description: The mark, content: { application/json: { example: { paymentOverdue: false } } } }
+  /api/attendance/courses/{courseId}/bans:
+    parameters: [{ name: courseId, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [attendance]
+      summary: The students the logged-in professor banned from their sessions of the course
+      responses:
+        '200': { description: 'Bans [{ courseId, courseCode, professorId, professor, studentId, reason, createdAt }]' }
+    post:
+      tags: [attendance]
+      summary: Bans a student from the professor's own sessions of the course
+      description: The student is told the reason, and their scans are refused with BANNED. Sessions of other professors are not affected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, reason]
+              properties: { studentId: { type: string }, reason: { type: string, minLength: 3, maxLength: 300 } }
+      responses:
+        '201': { description: Banned }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/attendance/courses/{courseId}/bans/{professorId}/{studentId}:
+    delete:
+      tags: [attendance]
+      summary: Lifts a ban (the professor who made it, or an admin)
+      parameters:
+        - { name: courseId, in: path, required: true, schema: { type: string } }
+        - { name: professorId, in: path, required: true, schema: { type: string } }
+        - { name: studentId, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Lifted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/attendance/students/{studentId}/bans:
+    get:
+      tags: [attendance]
+      summary: Every ban of a student (admin)
+      parameters: [{ name: studentId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Bans }
   /api/attendance/records/{id}/spot-check:
     post:
       tags: [attendance]
@@ -963,6 +1012,19 @@ paths:
           text/csv:
             example: "emri,mbiemri,email,numri i studentit,grupi,lokacioni\nAna,Krasniqi,ana@ubt-uni.net,220001,G1a,UBT Dukagjini"
       responses: { '200': { description: '{ created, errors[], credentials[] }' } }
+  /api/admin/users/payment-marks:
+    post:
+      tags: [admin]
+      summary: Marks the students of a CSV as behind on payment, or removes the mark (all or nothing)
+      parameters:
+        - { name: overdue, in: query, required: true, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: preview, in: query, description: 'true (default) = only count, save nothing', schema: { type: string, enum: ['true', 'false'] } }
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            example: "numri i studentit\n220001\n220002"
+      responses: { '200': { description: '{ changed, unchanged, errors[] }' } }
   /api/admin/users/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get: { tags: [admin], summary: One user, responses: { '200': { description: User } } }

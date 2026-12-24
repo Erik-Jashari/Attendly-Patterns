@@ -21,6 +21,8 @@ const USER_FIELDS = {
       studyYear: { select: { number: true } },
     },
   },
+  paymentOverdue: true,
+  staffType: true,
   title: true,
   department: true,
   departmentId: true,
@@ -71,6 +73,23 @@ export class AdminUserRepository {
       where: { OR: [{ email: { in: emails } }, { studentNumber: { in: studentNumbers } }] },
       select: { id: true, email: true, studentNumber: true },
     });
+  }
+
+  /** @returns {Promise<{id: string, studentNumber: string, paymentOverdue: boolean}[]>} */
+  findStudentsByNumber(studentNumbers) {
+    return Database.getClient().user.findMany({
+      where: { role: 'STUDENT', studentNumber: { in: studentNumbers } },
+      select: { id: true, studentNumber: true, paymentOverdue: true },
+    });
+  }
+
+  /** @returns {Promise<number>} how many students really changed */
+  async setPaymentOverdue(ids, paymentOverdue) {
+    const { count } = await Database.getClient().user.updateMany({
+      where: { id: { in: ids }, role: 'STUDENT', paymentOverdue: !paymentOverdue },
+      data: { paymentOverdue },
+    });
+    return count;
   }
 
   async create(data) {

@@ -311,7 +311,7 @@ function SessionCard({ session, busy, reviewing, onOpen, onClose, onExtend, onCa
           {session.security?.headcount && <HeadcountPanel session={session} />}
           {session.security?.spotCheck && <SpotCheckPanel session={session} />}
           {session.security?.checkOut && <CheckOutPanel session={session} />}
-          <LiveAttendanceList key={`review-${session.id}`} sessionId={session.id} />
+          <LiveAttendanceList key={`review-${session.id}`} sessionId={session.id} courseId={session.courseId} />
         </div>
       )}
     </li>
@@ -423,7 +423,7 @@ export default function ProfessorSessionPage() {
             {openOne.security?.bluetoothLaptop && (
               <LaptopHelperPanel key={`helper-${openOne.id}`} sessionId={openOne.id} />
             )}
-            <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} onCountChange={handleCount} />
+            <LiveAttendanceList key={`live-${openOne.id}`} sessionId={openOne.id} courseId={openOne.courseId} onCountChange={handleCount} />
           </aside>
         </div>
       )}

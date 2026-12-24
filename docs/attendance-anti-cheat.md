@@ -23,13 +23,14 @@ If an open class asks for face, fingerprint or PIN, the student first confirms w
 | --- | --- | --- | --- |
 | 1 | `ActiveStudentRule` | The account is not active | |
 | 2 | `EnrollmentRule` | Not enrolled in the course | |
-| 3 | `DuplicateScanRule` | Already marked in this session (except in the second check and on the way out) | |
-| 4 | `SignatureRule` (new) | No key, or a wrong signature | |
-| 5 | `ChallengeRule` (new) | Challenge unknown, used or expired | |
-| 6 | `EarlierAttemptsRule` (new) | Never | 20 after an attempt outside the location, 40 after one on another or someone else's phone (same session) |
-| 7 | `GeofenceRule` | No location, GPS error over 100 m, or too far away | 40 when it fits only with more than 25 m of GPS error |
-| 8 | `UserVerificationRule` (new) | The session asks for face, fingerprint or PIN, and there is no fresh confirmation | |
-| 9 | `DeviceBindingRule` | The phone belongs to another student, or the student has another phone | 10 for a new phone, 40 after the first 14 days |
+| 3 | `BanRule` | Banned from this professor's sessions of the course (the professor sees the attempt) | |
+| 4 | `DuplicateScanRule` | Already marked in this session (except in the second check and on the way out) | |
+| 5 | `SignatureRule` (new) | No key, or a wrong signature | |
+| 6 | `ChallengeRule` (new) | Challenge unknown, used or expired | |
+| 7 | `EarlierAttemptsRule` (new) | Never | 20 after an attempt outside the location, 40 after one on another or someone else's phone (same session) |
+| 8 | `GeofenceRule` | No location, GPS error over 100 m, or too far away | 40 when it fits only with more than 25 m of GPS error |
+| 9 | `UserVerificationRule` (new) | The session asks for face, fingerprint or PIN, and there is no fresh confirmation | |
+| 10 | `DeviceBindingRule` | The phone belongs to another student, or the student has another phone | 10 for a new phone, 40 after the first 14 days |
 
 From **40 points** the scan needs review. The points are in `RiskSignal.js`, the threshold in `RiskScore.js`. They are starting values, to be tuned on cheat day.
 

@@ -17,7 +17,7 @@ This file is updated after each phase of the work.
 | 7 | Real-time updates, 2FA, Docker, CI, installable app, API docs | ✅ Done |
 | 8 | Sessions: security levels, faster codes, floating QR, second check | ✅ Done |
 | 9 | Locations, departments and groups | 🔨 Step 1 (shared base), groups (Part A) and timetable and reports (Part B) done; the list per session in PDF and CSV is open |
-| 10 | Professor rules: assistants, bans, payment warning, automatic timetable | 🔨 Database (Step 2) done; Part C and Part D next |
+| 10 | Professor rules: assistants, bans, payment warning, automatic timetable | 🔨 Database (Step 2) and Part C done; Part D next |
 
 ---
 
@@ -535,7 +535,6 @@ The admin sets up the university once and then picks from lists. Step 1 is the s
 The rules are in `docs/attendly-professor-rules-prompt.md`.
 
 ### Step 2: ready in the database, used by the next parts
-Nothing changes for users yet.
 - **Assistants**: `User.staffType`. The role stays `PROFESSOR`, so the permissions are the same.
 - **Bans**: `CourseBan`, one row per course, professor and student. Lifting a ban deletes the row; the audit log keeps the history.
 - **Payment**: `User.paymentOverdue`, yes or no. Only the student and the admin may see it, so never return it to a professor.
@@ -543,6 +542,15 @@ Nothing changes for users yet.
 - **Moved lessons**: `TimetableMove` is the rule (which weeks, new day, time and room), and `ClassSession.moveId` marks each moved session.
 - **`ClassSession.originalDate`** is the lesson's normal day and stays the same when a session moves. A session is unique by lesson and original date. **Code that creates a session with a `timetableSlotId` must set it**, or the database cannot stop duplicates. `TimetableSessionFactory` does.
 - **Absence limits**: `CourseSecurity.absenceLimit` (`COURSE`, `OWN` with `ownMaxAbsences`, or `NONE`). `Enrollment.overLimitNotifiedAt` is for telling the professor only once.
+
+### Part C: assistants, bans and payments
+- **Assistants**: the admin picks "Profesor" or "Asistent" in the user form. An assistant can do everything a professor can. The type is only for display: `professorName()` and `roleText()` in `packages/shared/src/staff.js` write it. **Use `professorName()` wherever a professor's name is shown**, and select `staffType` in the query.
+- **Bans**: a professor bans a student from their own sessions of one course, in the live list or in the report, with a reason of 3–300 characters that the student sees. `BanRule` runs right after `EnrollmentRule`, so a refused scan never registers a phone, and it also covers the exit scan and the second check. The professor sees the refused scan at once among the suspicious scans.
+- The professor who banned or an admin (in the user's form) lifts the ban. The student is notified of both, and both are in the audit log.
+- Attendance from before the ban stays. Sessions missed because of it are normal absences, but `AttendanceService` does not announce them, so nobody gets a limit warning. The professor can still mark a banned student by hand.
+- **Payment**: the admin marks a student in the user form, or many with a CSV of student numbers (`POST /api/admin/users/payment-marks`), which first shows how many will change. An unknown number stops the whole file.
+- The mark never refuses a scan. The student's page asks for it separately (`GET /api/attendance/payment`) after the scan is saved, and on "Prezenca ime". No answer to a professor contains it.
+- Classes: `BanRule`, `BanService`, `BanRepository`, `BanController`, `BanRoutes`; `BanControl`, `PaymentWarning`, `PaymentMarksPanel`, `StudentBans`.
 
 ---
 
@@ -631,7 +639,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Part B: `POST /api/sessions`, and `POST` and `PUT /api/sessions/timetable`, take `groupIds`. When the same lesson exists, `POST` answers with that one after adding the groups. `GET /api/reports/courses/:id` has only the professor's own groups in `students` (each with `group` and `visits`), and new `groups` and `guests`; `GET /api/justifications` has only the students of the professor's groups, with `student.homeGroup`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 6. For groups the seed adds `dev-professor-2`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe` (`@attendly.test`), DSS301 shared by four groups and two professors, JAVA301 with its exercises JAVA301U, a lesson for G1a and G2a together, and a visit: `dev-g1a` missed Tuesday last week and followed Thursday with G6a.
-7. For the professor rules (run `npm run db:migrate` and `npm run db:generate` first) the seed adds `dev-assistant`, who holds JAVA301U; `dev-g2a`, banned by `dev-professor-2` in DSS301; `dev-g1a`, behind on payment; next Monday's DEV101 lesson moved to Tuesday 14:00 in B2; and no absence limit for `dev-professor-2` in DSS301.
+7. For the professor rules (run `npm run db:migrate` and `npm run db:generate` first) the seed adds `dev-assistant`, who holds JAVA301U; `dev-g2a`, banned by `dev-professor-2` in DSS301; `dev-g1a`, behind on payment; next Monday's DEV101 lesson moved to Tuesday 14:00 in B2; and no absence limit for `dev-professor-2` in DSS301. Today there is also DSS301 with `dev-professor` in D103, where `dev-g2a` may scan, and JAVA301U with the assistant.
+8. Hosted demo: the backend container now runs in Kosovo's time (`TZ` in `docker-compose.yml`). Before, lessons generated in Docker started an hour late; the seed corrects the test lessons already generated. On a public `PUBLIC_URL` the seed takes the passwords from `SEED_PASSWORDS`, refuses the README password and keeps the admin's 2FA (`docs/hosting.md`).
 
 ## Known limitations
 

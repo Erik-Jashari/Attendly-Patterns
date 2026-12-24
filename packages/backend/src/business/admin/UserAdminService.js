@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { UserRole } from '@attendly/shared';
+import { StaffType, UserRole } from '@attendly/shared';
 import {
   ForbiddenError,
   InvalidInputError,
@@ -7,7 +7,8 @@ import {
   NotFoundError,
 } from '../../common/errors/domain-errors.js';
 import { AuditAction } from '../audit/AuditAction.js';
-import { EMAIL_PATTERN, StudentCsvImporter } from './StudentCsvImporter.js';
+import { CsvTable } from './CsvTable.js';
+import { EMAIL_PATTERN, STUDENT_NUMBER_COLUMN, StudentCsvImporter } from './StudentCsvImporter.js';
 
 /** No 0/O, 1/l/I: a temporary password is read out or copied by hand. */
 const PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -152,6 +153,32 @@ export class UserAdminService {
     return updated;
   }
 
+  /**
+   * Marks the students of a CSV (one column: student numbers) as behind on payment, or removes the mark. Students
+   * who are not in the file stay as they are. All or nothing: an unknown number stops everything.
+   * With `preview` nothing is saved, so the admin first sees how many students will change.
+   * @returns {Promise<{changed: number, unchanged: number, errors: {line: number, message: string}[]}>}
+   */
+  async importPaymentMarks(actor, csvText, { overdue, preview }) {
+    const rows = CsvTable.read(csvText, { studentNumber: STUDENT_NUMBER_COLUMN });
+    if (!CsvTable.has(rows, 'studentNumber')) throw new InvalidInputError('Mungon kolona "numri i studentit".');
+
+    const students = await this.#users.findStudentsByNumber(rows.map(({ values }) => values.studentNumber));
+    const known = new Set(students.map((s) => s.studentNumber));
+    const errors = rows
+      .filter(({ values }) => !known.has(values.studentNumber))
+      .map(({ line, values: { studentNumber } }) => ({
+        line,
+        message: studentNumber ? `studenti me numrin ${studentNumber} nuk ekziston` : 'mungon numri i studentit',
+      }));
+    if (errors.length > 0) return { changed: 0, unchanged: 0, errors };
+
+    const toChange = students.filter((s) => s.paymentOverdue !== overdue).map((s) => s.id);
+    const changed = preview ? toChange.length : await this.#users.setPaymentOverdue(toChange, overdue);
+    if (!preview && changed > 0) await this.#record(actor, AuditAction.PAYMENT_MARKED, null, { count: changed, overdue });
+    return { changed, unchanged: students.length - changed, errors: [] };
+  }
+
   /** Deactivated users cannot log in or scan, and are logged out everywhere at once. */
   async setActive(actor, userId, active) {
     const user = await this.get(userId);
@@ -231,6 +258,8 @@ export class UserAdminService {
       studentNumber: student ? data.studentNumber.trim() : null,
       program: student ? data.program?.trim() || null : null,
       yearOfStudy: student ? data.yearOfStudy ?? null : null,
+      paymentOverdue: student && Boolean(data.paymentOverdue),
+      staffType: (professor && data.staffType) || StaffType.PROFESSOR,
       title: professor ? data.title?.trim() || null : null,
       departmentId,
       department: professor && !departmentId ? data.department?.trim() || null : null, // the text from before the list
@@ -295,7 +324,7 @@ export class UserAdminService {
     return Array.from({ length: 12 }, () => PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)]).join('');
   }
 
-  #summary({ firstName, lastName, email, studentNumber, program, yearOfStudy, homeGroup, title, department, departmentOf }) {
+  #summary({ firstName, lastName, email, studentNumber, program, yearOfStudy, homeGroup, paymentOverdue, staffType, title, department, departmentOf }) {
     return {
       firstName,
       lastName,
@@ -304,6 +333,8 @@ export class UserAdminService {
       program,
       yearOfStudy,
       homeGroup: homeGroup?.name ?? null,
+      paymentOverdue,
+      staffType,
       title,
       department: departmentOf?.name ?? department,
     };

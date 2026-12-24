@@ -8,6 +8,8 @@ import { StructureAdminService } from './business/admin/StructureAdminService.js
 import { UserAdminService } from './business/admin/UserAdminService.js';
 import { ActiveStudentRule } from './business/attendance/ActiveStudentRule.js';
 import { AttendanceService } from './business/attendance/AttendanceService.js';
+import { BanRule } from './business/attendance/BanRule.js';
+import { BanService } from './business/attendance/BanService.js';
 import { ChallengeRule } from './business/attendance/ChallengeRule.js';
 import { AuditService } from './business/audit/AuditService.js';
 import { AuthService } from './business/auth/AuthService.js';
@@ -52,6 +54,7 @@ import { AdminCourseRepository } from './data/admin/AdminCourseRepository.js';
 import { AdminStructureRepository } from './data/admin/AdminStructureRepository.js';
 import { AdminUserRepository } from './data/admin/AdminUserRepository.js';
 import { AttendanceRepository } from './data/attendance/AttendanceRepository.js';
+import { BanRepository } from './data/attendance/BanRepository.js';
 import { AuditRepository } from './data/audit/AuditRepository.js';
 import { GoogleIdentityProvider } from './data/auth/GoogleIdentityProvider.js';
 import { MicrosoftIdentityProvider } from './data/auth/MicrosoftIdentityProvider.js';
@@ -79,6 +82,8 @@ import { ReportsRepository } from './data/reports/ReportsRepository.js';
 import { SessionsRepository } from './data/sessions/SessionsRepository.js';
 import { AttendanceController } from './presentation/attendance/AttendanceController.js';
 import { AttendanceRoutes } from './presentation/attendance/AttendanceRoutes.js';
+import { BanController } from './presentation/attendance/BanController.js';
+import { BanRoutes } from './presentation/attendance/BanRoutes.js';
 import { LaptopHelperController } from './presentation/attendance/LaptopHelperController.js';
 import { LaptopHelperRoutes } from './presentation/attendance/LaptopHelperRoutes.js';
 import { PasskeyController } from './presentation/attendance/PasskeyController.js';
@@ -154,6 +159,7 @@ export function createApp() {
   });
 
   const attendanceRepository = new AttendanceRepository();
+  const banRepository = new BanRepository();
   const scanChallenges = new ScanChallengeStore(); // issued by the service, used up by ChallengeRule
   const verifications = new ScanChallengeStore(120_000); // issued after a passkey check, used up by UserVerificationRule
   const passkeyService = new PasskeyService({ repository: attendanceRepository, verifications, publicUrl: env.publicUrl });
@@ -168,6 +174,7 @@ export function createApp() {
     validator: new ScanValidator([
       new ActiveStudentRule(attendanceRepository),
       new EnrollmentRule(attendanceRepository),
+      new BanRule(banRepository),
       new DuplicateScanRule(attendanceRepository),
       new SignatureRule(),
       new ChallengeRule(scanChallenges),
@@ -176,6 +183,7 @@ export function createApp() {
       new UserVerificationRule(verifications),
       new DeviceBindingRule(attendanceRepository),
     ]),
+    bans: banRepository, // no limit warning for sessions missed because of a ban
     audit,
     events,
   });
@@ -191,6 +199,8 @@ export function createApp() {
     events,
   });
   const laptopHelper = new LaptopHelperService({ sessions: sessionsService, pairings: new HelperPairingStore(), roomCodes });
+  // A professor bans a student from their own sessions of a course; BanRule refuses the scans.
+  const banService = new BanService({ bans: banRepository, notifications: notificationService, audit });
   // Picks a few marked students for the professor to call by name.
   const spotCheck = new SpotCheckService({ repository: attendanceRepository, attendance: attendanceService, sessions: sessionsService, audit });
   // Observer: the enrolled students are told when a session is cancelled.
@@ -286,6 +296,7 @@ export function createApp() {
   app.use('/api/attendance', ProximityRoutes.create(new ProximityController(proximityService, AuthGuard), AuthGuard));
   app.use('/api/attendance', LaptopHelperRoutes.create(new LaptopHelperController(laptopHelper, AuthGuard), AuthGuard));
   app.use('/api/attendance', SpotCheckRoutes.create(new SpotCheckController(spotCheck, AuthGuard), AuthGuard));
+  app.use('/api/attendance', BanRoutes.create(new BanController(banService, AuthGuard), AuthGuard));
   app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService), new HeadcountController(headcountService)));
   app.use('/api/justifications', JustificationsRoutes.create(new JustificationsController(justificationsService)));
   app.use('/api/notifications', NotificationsRoutes.create(new NotificationsController(notificationService)));

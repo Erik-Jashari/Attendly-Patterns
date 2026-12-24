@@ -3,11 +3,14 @@ import { CsvTable } from './CsvTable.js';
 
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** How the column with the student number may be called. */
+export const STUDENT_NUMBER_COLUMN = ['studentNumber', 'student number', 'id', 'nr. studentit', 'numri i studentit', 'nrstudentit'];
+
 const COLUMNS = {
   firstName: ['firstName', 'first name', 'emri'],
   lastName: ['lastName', 'last name', 'mbiemri'],
   email: ['email', 'e-mail', 'email-i'],
-  studentNumber: ['studentNumber', 'student number', 'id', 'nr. studentit', 'numri i studentit', 'nrstudentit'],
+  studentNumber: STUDENT_NUMBER_COLUMN,
   program: ['program', 'programi', 'drejtimi'],
   yearOfStudy: ['yearOfStudy', 'year', 'viti', 'viti i studimit'],
   group: ['group', 'grupi'],

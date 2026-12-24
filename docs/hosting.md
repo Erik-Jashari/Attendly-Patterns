@@ -6,7 +6,7 @@ Commands are for Git Bash, from the root of the repository. If `tailscale` is no
 
 ## Rules
 
-- **Never run the seed while the site is public.** It brings back the password from the README and turns off the admin's 2FA. Follow "Reset the demo data".
+- **Never run the seed while the site is public.** Follow "Reset the demo data". The seed refuses to run on the public address while an account would get the password from the README.
 - **Do not rename the laptop in Tailscale.** The phones' keys and passkeys belong to the address, so every phone would need "Rivendos pajisjen".
 - **Do not change `JWT_SECRET`** without `MFA_ENCRYPTION_KEY` set: the admin's 2FA would stop working.
 - **Keep `127.0.0.1:` in front of the port in `docker-compose.yml`.** nginx believes the visitor's address that Tailscale sends. If the port were open to the network, anyone on it could invent an address.
@@ -39,7 +39,10 @@ PUBLIC_URL=https://attendly.tail50e101.ts.net
 # dev-student = <password>
 # dev-student-2 = <password>
 # dev-student-3 = <password>
+# dev-others = <password>
 ```
+
+   `dev-others` is for every test account without a line of its own: `dev-professor-2`, `dev-assistant`, `dev-g1a`, `dev-g6a`, `dev-g2a` and `dev-gfe`. A password has no spaces.
 
 3. Do "Reset the demo data". The public DNS record can take 10 minutes the first time.
 
@@ -58,7 +61,7 @@ Always start this login from the public address, not from `localhost:8080`: the 
 
 ## Try scanning again
 
-Clears the test scans and the test students' phones and passkeys, and gives both DEV101 test sessions (rooms A1 and B2) two new hours. Passwords and 2FA stay, so the site can stay public:
+Clears the test scans and the test students' phones and passkeys, and gives today's five test sessions two new hours. Passwords, 2FA and bans stay, so the site can stay public:
 
 ```bash
 cat docker/reset-scans.sql | docker compose exec -T db psql -q -U attendly -d attendly
@@ -68,30 +71,30 @@ Then reload the pages and open the session again as the professor.
 
 ## Reset the demo data
 
-The two test sessions (rooms A1 and B2) are always for the day the seed runs, so do this on the morning of the demo. It clears the test students' scans, phones and passkeys.
+The five test sessions are always for the day the seed runs and last two hours, so do this on the morning of the demo and "Try scanning again" right before it. It clears the test students' scans, phones and passkeys.
 
 1. Not public: `tailscale funnel --https=443 off`
-2. `docker compose up -d` and `docker compose exec backend npm run db:seed`
-3. Set the passwords from `.env` again. Every line must end with `ok`:
+2. Start, or update after a pull: `docker compose up -d --build`
+3. Seed with the passwords from `.env`:
 
 ```bash
-PAIRS=$(sed -n 's/^# \(dev-[a-z0-9-]*\) = \([^ ]*\).*$/\1=\2/p' .env | tr -d '\r' | paste -sd,)
-docker compose exec -T -e PAIRS="$PAIRS" backend node --input-type=module - <<'JS'
-import bcrypt from 'bcryptjs';
-import { Database } from './src/common/database/prisma.client.js';
-const db = Database.getClient();
-for (const pair of process.env.PAIRS.split(',')) {
-  const [id, password] = pair.split('=');
-  await db.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password, 10) } });
-}
-for (const { id, passwordHash } of await db.user.findMany())
-  console.log(id, passwordHash && (await bcrypt.compare('attendly123', passwordHash)) ? 'STILL THE README PASSWORD' : 'ok');
-await Database.disconnect();
-JS
+PASSWORDS=$(sed -n 's/^# \(dev-[a-z0-9-]*\) = \([^ ]*\).*$/\1=\2/p' .env | tr -d '\r')
+docker compose exec -T -e SEED_PASSWORDS="$PASSWORDS" backend npm run db:seed
 ```
 
-4. Log in as the admin on `http://localhost:8080` and set up 2FA.
+   If a password is missing, it names the accounts and saves nothing.
+
+4. Log in as the admin on `http://localhost:8080`. 2FA stays as it was; the first time, set it up now. Lost phone: `docker compose exec backend npm run mfa:reset -- dev-admin@attendly.test`
 5. Public again: `tailscale funnel --bg 8080`
+
+### What to show
+
+| Session today | Professor | Shows |
+|---|---|---|
+| DEV101, A1 and B2 | `dev-professor` | Normal scans with `dev-student` and `dev-student-3` |
+| DSS301, D101 | `dev-professor-2` | `dev-g2a` is banned: refused with the reason, and the professor sees it. `dev-g1a` is behind on payment: marked present, then warned |
+| DSS301, D103 | `dev-professor` | The same `dev-g2a` may scan here |
+| JAVA301U, D102 | `dev-assistant` | An assistant works like a professor |
 
 ## Security headers
 

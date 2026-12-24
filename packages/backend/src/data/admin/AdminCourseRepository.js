@@ -10,7 +10,7 @@ const COURSE_FIELDS = {
   lateAfterMinutes: true,
   requireLocation: true,
   semester: { select: { id: true, name: true } },
-  professors: { select: { id: true, firstName: true, lastName: true, title: true }, orderBy: { lastName: 'asc' } },
+  professors: { select: { id: true, firstName: true, lastName: true, title: true, staffType: true }, orderBy: { lastName: 'asc' } },
   groups: { select: { group: { select: { id: true, name: true } } }, orderBy: { group: { name: 'asc' } } },
   _count: { select: { enrollments: { where: { status: 'ACTIVE' } } } },
 };

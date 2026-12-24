@@ -1,4 +1,4 @@
-import { AttendanceMethod, AttendanceStatus, SessionStatus } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, SessionStatus, professorName } from '@attendly/shared';
 import {
   ForbiddenError,
   InvalidInputError,
@@ -218,9 +218,7 @@ export class ReportsService extends IReportsService {
   /** @returns {Promise<Map<string, string>>} professor id → name with the title */
   async #professorNames(ids) {
     const professors = await this.#repository.findProfessors([...new Set(ids.filter(Boolean))]);
-    return new Map(
-      professors.map(({ id, title, firstName, lastName }) => [id, [title, firstName, lastName].filter(Boolean).join(' ')]),
-    );
+    return new Map(professors.map((professor) => [professor.id, professorName(professor)]));
   }
 
   async exportReport(courseId, professorId, from, to, format) {

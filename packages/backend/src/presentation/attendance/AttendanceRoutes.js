@@ -21,6 +21,7 @@ export class AttendanceRoutes {
     router.post('/passkey/register', student, passkeyLimit, validateBody(PasskeySchemas.register), passkeys.register);
     router.post('/passkey/confirm', student, passkeyLimit, validateBody(PasskeySchemas.confirm), passkeys.confirm);
     router.get('/me', student, controller.myAttendance);
+    router.get('/payment', student, controller.payment);
     router.get('/sessions/:id', professor, controller.sessionRecords);
     router.get('/sessions/:id/roster', professor, controller.roster);
     router.get('/sessions/:id/flagged', professor, controller.flagged);

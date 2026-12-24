@@ -1,3 +1,4 @@
+import { professorName } from '@attendly/shared';
 import { useEffect, useState } from 'react';
 import { adminApi } from './admin-api.js';
 import CourseForm from './CourseForm.jsx';
@@ -88,7 +89,7 @@ export default function AdminCoursesPage() {
                   <strong>{course.code}</strong> {course.name}
                 </td>
                 <td>{course.semester?.name ?? '—'}</td>
-                <td>{course.professors.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || '—'}</td>
+                <td>{course.professors.map(professorName).join(', ') || '—'}</td>
                 <td>{course.groups.map((g) => g.name).join(', ') || '—'}</td>
                 <td>{course.enrolledCount}</td>
                 <td>

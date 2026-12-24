@@ -73,6 +73,11 @@ export class AttendanceController {
     res.json(records.map(forStudent));
   };
 
+  /** GET /payment → { paymentOverdue }, only about the logged-in student */
+  payment = async (req, res) => {
+    res.json({ paymentOverdue: await this.#service.isPaymentOverdue(this.#authGuard.currentUser(req).id) });
+  };
+
   sessionRecords = async (req, res) => {
     const professorId = this.#authGuard.currentUser(req).id;
     res.json(await this.#service.getSessionRecords(req.params.id, professorId));

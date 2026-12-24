@@ -25,6 +25,8 @@ services:
     environment:
       DATABASE_URL: postgresql://attendly:attendly@db:5432/attendly?schema=public
       PORT: 3000
+      # Lessons are planned in the university's local time ("10:00"); a container runs in UTC by default.
+      TZ: Europe/Belgrade
       # Left empty, both are made at the first start and kept in the "secrets" volume.
       JWT_SECRET: ${JWT_SECRET:-}
       QR_SIGNING_SECRET: ${QR_SIGNING_SECRET:-}

@@ -26,6 +26,7 @@ export class AdminRoutes {
     router.get('/users', validateQuery(AdminUserSchemas.list), users.list);
     router.post('/users', validateBody(AdminUserSchemas.create), users.create);
     router.post('/users/import', csvBody, validateQuery(AdminUserSchemas.importQuery), users.importStudents);
+    router.post('/users/payment-marks', csvBody, validateQuery(AdminUserSchemas.paymentQuery), users.importPaymentMarks);
     router.get('/users/:id', users.get);
     router.patch('/users/:id', validateBody(AdminUserSchemas.update), users.update);
     router.post('/users/:id/activate', users.activate);

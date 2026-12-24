@@ -1,4 +1,4 @@
-import { UserRole } from '@attendly/shared';
+import { StaffType, StaffTypeLabels, UserRole, roleText } from '@attendly/shared';
 import { useState } from 'react';
 import { ROLE_LABELS } from './admin-api.js';
 import { useScrollIntoView } from './useScrollIntoView.js';
@@ -10,6 +10,8 @@ const EMPTY = {
   email: '',
   studentNumber: '',
   homeGroupId: '',
+  paymentOverdue: false,
+  staffType: StaffType.PROFESSOR,
   title: '',
   departmentId: '',
   withPassword: true,
@@ -37,6 +39,8 @@ export default function UserForm({ user, groups, departments, onSave, onCancel, 
       email: form.email,
       studentNumber: form.studentNumber || null,
       homeGroupId: form.homeGroupId || null,
+      paymentOverdue: form.paymentOverdue,
+      staffType: form.staffType,
       title: form.title || null,
       departmentId: form.departmentId || null,
     };
@@ -54,7 +58,7 @@ export default function UserForm({ user, groups, departments, onSave, onCancel, 
   return (
     <section className="card" ref={panelRef}>
       <form className="admin-form" onSubmit={handleSubmit}>
-        <h3 className="admin-wide">{user ? `${user.firstName} ${user.lastName} · ${ROLE_LABELS[user.role] ?? user.role}` : 'Përdorues i ri'}</h3>
+        <h3 className="admin-wide">{user ? `${user.firstName} ${user.lastName} · ${roleText(user)}` : 'Përdorues i ri'}</h3>
         {!user && (
           <label>
             Roli
@@ -103,6 +107,10 @@ export default function UserForm({ user, groups, departments, onSave, onCancel, 
                 ))}
               </select>
             </label>
+            <label className="admin-check admin-wide">
+              <input type="checkbox" checked={form.paymentOverdue} onChange={set('paymentOverdue')} />
+              Vonesë në pagesë (studenti sheh një paralajmërim, por mund të skanojë)
+            </label>
             {!form.homeGroupId && user?.program && (
               <p className="muted admin-wide">
                 Programi i shënuar më parë: {user.program}
@@ -113,6 +121,16 @@ export default function UserForm({ user, groups, departments, onSave, onCancel, 
         )}
         {professor && (
           <>
+            <label>
+              Lloji
+              <select value={form.staffType} onChange={set('staffType')}>
+                {Object.entries(StaffTypeLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               Titulli
               <input value={form.title} onChange={set('title')} placeholder="p.sh. Prof. Dr." />

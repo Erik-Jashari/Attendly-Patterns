@@ -19,7 +19,7 @@ const GROUP_NAMES = Object.freeze({
 /** The course's groups are for the clash check: a slot without groups is for all of them. */
 const SLOT_INCLUDE = Object.freeze({
   course: { select: { code: true, name: true, lateAfterMinutes: true, groups: GROUP_NAMES } },
-  professor: { select: { firstName: true, lastName: true, title: true } },
+  professor: { select: { firstName: true, lastName: true, title: true, staffType: true } },
   room: { select: { name: true, location: { select: { id: true, name: true } } } },
   groups: GROUP_NAMES,
 });
