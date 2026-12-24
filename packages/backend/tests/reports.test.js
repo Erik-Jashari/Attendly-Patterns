@@ -17,6 +17,7 @@ import { ReportsRepository } from '../src/data/reports/ReportsRepository.js';
 import { createToken } from '../src/common/auth/token.js';
 import { DomainErrorCode } from '../src/common/errors/domain-errors.js';
 import { errorHandler } from '../src/common/http/error-handler.js';
+import { HeadcountController } from '../src/presentation/reports/HeadcountController.js';
 import { ReportsController } from '../src/presentation/reports/ReportsController.js';
 import { ReportsRoutes } from '../src/presentation/reports/ReportsRoutes.js';
 
@@ -319,7 +320,7 @@ async function withReportsServer(run) {
   const { service } = setupReports();
   service.registerExporter(new CsvReportExporter());
   const app = express();
-  app.use('/api/reports', ReportsRoutes.create(new ReportsController(service)));
+  app.use('/api/reports', ReportsRoutes.create(new ReportsController(service), new HeadcountController(null)));
   app.use(errorHandler);
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));

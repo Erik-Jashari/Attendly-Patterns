@@ -784,6 +784,31 @@ paths:
       summary: Students near or over the absence limit
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses: { '200': { description: Students } }
+  /api/reports/courses/{id}/scan-pairs:
+    get:
+      tags: [reports]
+      summary: Pairs of students who scan within seconds of each other in nearly every session (a hint, not proof)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses: { '200': { description: Pairs with the sessions together and shared } }
+  /api/reports/sessions/{id}/headcount:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [reports]
+      summary: The marked students now and the professor's last count (the session's professor)
+      responses:
+        '200': { description: Headcount, content: { application/json: { example: { marked: 41, count: { people: 39, marked: 41, countedAt: '2026-12-24T10:20:00.000Z' } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [reports]
+      summary: Save how many people are in the room (open session whose rules have the headcount)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [people], properties: { people: { type: integer, minimum: 0, maximum: 1000 } } }
+      responses:
+        '200': { description: The same as GET }
+        '409': { $ref: '#/components/responses/Error' }
   /api/reports/me:
     get:
       tags: [reports]

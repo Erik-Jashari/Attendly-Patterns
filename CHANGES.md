@@ -174,6 +174,7 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 | Location fits only with more than 25 m of GPS error | 40 |
 
 - The professor sees these scans under **"Për shqyrtim"**, with the reasons, during the lesson and after it. **Confirm** keeps the status; **reject** needs a note, makes the student absent and forgets the phone if this scan registered it. Both go to the audit log.
+- The live list shows the **risk points and reasons of every scan**, also those below 40. Hidden on courses that only save unusual scans (Relaxed).
 - Until then the student counts as present (or late), so the reports do not change. The student is told that the scan will be reviewed, but not the reasons.
 - **Late registration:** the two weeks start at the semester start or the student's enrollment in the course, whichever is later. After that a new phone (also after "Rivendos pajisjen") goes to review, because a friend's second browser or private tab looks exactly like a new phone.
 - Classes: `RiskSignal`, `RiskScore`, `EarlierAttemptsRule`, `AttendanceService.reviewRecord`, `ReviewPanel`.
@@ -275,6 +276,12 @@ At the top of the reports page, for the chosen course, over every closed session
 - New admin tab **"Universiteti"**: the average attendance, the number of courses, students near the limit and over it, then one table with a row per course: its attendance rate as a bar (lowest first, so problems stand out), its professors, students and closed sessions, and how many students are at risk.
 - Classes: `CourseOverview`, `ReportsService.getUniversityOverview`, `UniversityOverviewPage`, `CourseRateBar`.
 
+### Students who always scan together
+- The course page lists pairs who scanned **within 10 seconds of each other in at least 80% of their shared classes** (five or more), under "Skanojnë gjithmonë bashkë".
+- In a full class many scans are close by chance. `PairDetector` measures how common that is in each session and reports a pair only when chance does not explain it.
+- **It is a hint, not proof:** friends who sit together do the same honestly. It adds no risk points.
+- Classes: `PairDetector`, `ReportsService.getScanPairs`, `ScanPairsTable`.
+
 ### Early warnings about the absence limit
 - After **every new absence** (a session closes and the missing students become ABSENT, or the professor marks someone ABSENT by hand), the student's standing is checked:
   - **near the limit** (WARNING): the student is told how many absences are left, or that one more puts them over;
@@ -359,6 +366,7 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | "Late" after | course setting | course setting | 10 min |
 | Location checked | no | yes | yes |
 | Surprise second check | no | no | yes |
+| Headcount | no | no | yes |
 | Face, fingerprint or PIN | no | no | yes |
 | List of unusual scans | hidden | shown | shown |
 | Bluetooth from the professor's laptop | no | yes | yes |
@@ -366,7 +374,7 @@ A professor now decides **how strict** a course's scanning is, under the new tab
 | Floating QR window | yes | yes | yes |
 
 - Picking a level sets every switch. Changing one shows **"Custom, based on …"** with an undo.
-- Checks that are not built yet (campus network, headcount, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
+- Checks that are not built yet (campus network, name spot check, check-out, deciding every unusual scan) are shown greyed with the reason and stay off.
 - If the administrator requires location for a course, the professor cannot turn it off.
 - The rules are **copied onto the session when it opens**. A change applies from the next session.
 
@@ -387,6 +395,13 @@ A small always-on-top window with the QR, so late students can scan while the sl
 - Attendly picks a random moment between 35% and 85% of the remaining lesson (none if less than 9 minutes are left). The professor can also start it with **"Nise tani"**.
 - For 3 minutes the professor's page and the floating window ask the students to scan again. The page then shows **who did not**.
 - It never changes attendance by itself: the professor decides.
+
+### Headcount
+- The professor types how many students are in the room, and Attendly compares it with the students marked as there (by scan or by hand). **More marked than people** is a warning: somebody was marked without being there. It is the only check that also catches a **friend holding your unlocked phone**.
+- The comparison keeps the number marked at the moment of the count. When it changes later, the page asks for a new count.
+- It works only while the session is open, never changes attendance, and every count is in the audit log. A closed session shows the last count.
+- On for Strict; a professor can switch it on for the other levels.
+- Classes: `HeadcountService`, `HeadcountRepository`, `HeadcountController`, `HeadcountPanel`.
 
 ### Main classes
 - Sessions: `SecurityPolicyFactory`, `SessionsService` (`startSecondCheck`, `getSecondCheck`, `confirmSecondCheck`, `getCourseSecurities`, `saveCourseSecurity`), `QrToken`, `QrTokenFactory`; frontend `SecuritySettingsPage`, `SecondCheckPanel`, `ScanCodeCollector`, `floating-window.js`, `second-check.js`.
@@ -442,6 +457,7 @@ A small always-on-top window with the QR, so late students can scan while the sl
 | `20261223100000_sessions_security_levels` | `CourseSecurity` (level and changed settings per course), `SecondCheckConfirmation`; `ClassSession` gets `security` (the rules copied at opening) and `secondCheckAt` |
 | `20261223120000_attendance_risk_review` | `AttendanceRecord` gets `reviewStatus` (PENDING / CONFIRMED / REJECTED, empty when no review is needed), `riskScore` and `riskReasons` |
 | `20261223200000_attendance_passkeys` | `Passkey` (one per student: credential id, public key, counter) |
+| `20261224180000_reports_headcount` | `Headcount` (the professor's last count of a session, with the number of marked students at that moment) |
 
 All migrations keep the existing data. Phase 6 needed no database change.
 
@@ -475,6 +491,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
    - Phase 8: a course with no saved rules now runs on **Standard**: two 5-second codes, and location is checked when the room has a GPS position. Set the room positions correctly, or turn location off for the course. The seeded DEV101 has it off.
    - Phase 8: new endpoints `GET /api/sessions/security`, `PUT /api/sessions/security/:courseId`, `GET` and `POST /api/sessions/:id/second-check`; the current QR answer now includes `seconds`; a scan may send two codes joined with `~`.
    - Passkeys: run `npm install`, `npm run db:migrate` and `npm run db:generate`. New packages: `@simplewebauthn/server` and `@simplewebauthn/browser`. New endpoints `POST /api/attendance/passkey/start`, `/register` and `/confirm`; a scan may send `verification`. `PUBLIC_URL` must be the address students open.
+   - Headcount and pairs: run `npm run db:migrate` and `npm run db:generate`. New professor endpoints `GET` and `PUT /api/reports/sessions/:id/headcount`, and `GET /api/reports/courses/:id/scan-pairs`.
 5. The seed also creates a closed session two days ago where `dev-student` and `dev-student-2` were absent, so justifications can be tried at once, and five weeks of closed sessions before it, so the reports have trends. Both students start with 2 of 3 allowed absences: closing today's session without them scanning sends a limit warning.
 
 ## Known limitations
@@ -501,6 +518,8 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
 - The charts have no dark theme, like the rest of the app.
 - A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
+- The headcount says **how many** are missing, not who, and only when the professor counts correctly and does it.
+- Pair detection needs at least five shared classes, and in a course where everybody scans at the same moment it finds nothing.
 - The 30-day clean-up covers the scan log only: the audit log keeps the IP address of logins and staff actions, and database backups keep what they contain.
 - Bluetooth shows that a phone was **near** the laptop, not in the room: it passes through floors. The phone reports the signal itself, so a modified app can invent it. The evidence is in memory, so a restart forgets it.
 - The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Face, fingerprint or PIN works in the app only for builds whose certificate the site and the server list (`android-app/README.md`).

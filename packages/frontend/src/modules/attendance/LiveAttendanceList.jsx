@@ -1,4 +1,4 @@
-import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevel, ProximityLevelLabels, ReviewStatus, SessionEventType } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, MANUAL_STATUSES, ProximityLevel, ProximityLevelLabels, ReviewStatus, RiskReasonLabels, SessionEventType } from '@attendly/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import { changeRecord, getProximity, getSessionRoster, markStudent } from './attendance-api.js';
@@ -103,6 +103,7 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
             {origin(row.record)}
           </span>
         )}
+        {isMarked(row.record) && <RiskText record={row.record} />}
         {isMarked(row.record) && <SignalText signal={signals.get(row.student.id)} />}
       </div>
       <div className="la-actions">
@@ -145,6 +146,17 @@ export default function LiveAttendanceList({ sessionId, onCountChange }) {
       )}
 
       <FlaggedAttemptsPanel sessionId={sessionId} />
+    </div>
+  );
+}
+
+/** The risk points of a scan and why. For the professor only: students never see them. */
+function RiskText({ record }) {
+  if (record.method !== AttendanceMethod.QR) return null; // marked by hand: there was no scan to judge
+  const reasons = record.riskReasons.map((reason) => RiskReasonLabels[reason] ?? reason);
+  return (
+    <div className={`la-origin la-risk ${record.riskScore > 0 ? 'la-risk-some' : 'muted'}`}>
+      {['Rreziku: ' + record.riskScore, ...reasons].join(' · ')}
     </div>
   );
 }

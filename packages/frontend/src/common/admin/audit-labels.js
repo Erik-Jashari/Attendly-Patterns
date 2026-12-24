@@ -41,6 +41,7 @@ const ACTION_TEXT = {
   'session.timetable.generate': 'Gjeneroi seancat e semestrit',
   'session.security.save': 'Ndryshoi rregullat e skanimit të një lënde',
   'session.second_check': 'Nisi kontrollin e dytë',
+  'session.headcount': 'Numëroi të pranishmit në sallë',
 
   'attendance.mark': 'Shënoi prezencën me dorë',
   'attendance.change': 'Ndryshoi një prezencë',

@@ -45,7 +45,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 ## For the other modules
 
-- **Reports (Amir):** nothing to change. The status stays PRESENT or LATE while a review is pending, so it counts as present until rejected. The roster endpoint now returns `reviewStatus`, `riskScore` and `riskReasons` for each record, for the live screen.
+- **Reports (Amir):** done (24 December): headcount, risk points and reasons on every scan in the live list, and pair detection. The status stays PRESENT or LATE while a review is pending, so it counts as present until rejected. The roster endpoint now returns `reviewStatus`, `riskScore` and `riskReasons` for each record, for the live screen.
 - **Justifications (Ermir):** done. The review queue is built, and a rejected scan is a normal absence, so it can be justified. Scan locations and IP addresses are erased after 30 days, and `attacks.test.js` tests every row of the plan's cheating table (24 December).
 - **Students** see that a scan waits for review, but not the points or reasons.
 - **Database:** migration `20261223120000_attendance_risk_review` adds three fields to `AttendanceRecord`; `20261223200000_attendance_passkeys` adds `Passkey`.
@@ -62,7 +62,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 
 - **A forwarded QR code** when "require location" is off: a friend at home scans with their own registered phone. Location is off by default. 5 s codes and two codes in a row are still open (sessions module).
 - **A second browser or private tab** in the first 14 days, for a student with no phone yet. A website cannot recognise the hardware. An app could, but only if scanning on the website is switched off, so that waits until the university adopts Attendly.
-- **A fake GPS app**, and **a friend holding your unlocked phone**. The second needs a headcount or spot check.
+- **A fake GPS app**, and **a friend holding your unlocked phone**. The headcount (on for Strict) shows that somebody is missing, but not who.
 - **A review left open:** the new phone stays registered until the professor decides. Settle reviews before the next session.
 - Clearing browser data deletes the key (Safari may do it after about a week without a visit). The student then needs a device reset.
 - **A passkey does not prove presence:** someone at home can unlock their own phone. Location, the fast codes and the second check cover that. Anyone who knows the phone's PIN can also pass.

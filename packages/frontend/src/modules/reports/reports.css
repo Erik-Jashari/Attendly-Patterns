@@ -226,3 +226,23 @@
   font-weight: 700;
   color: var(--text-h);
 }
+
+/* The headcount on the professor's session page. */
+.rp-headcount {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.rp-headcount-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.rp-headcount-form label {
+  flex-basis: 100%;
+}
+.rp-headcount-form input {
+  width: 6rem;
+}

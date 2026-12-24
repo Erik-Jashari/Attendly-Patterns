@@ -8,6 +8,7 @@ DELETE FROM "Justification" WHERE "sessionId" IN ('dev-session', 'dev-session-b2
 DELETE FROM "AttendanceRecord" WHERE "sessionId" IN ('dev-session', 'dev-session-b2');
 DELETE FROM "ScanAttempt" WHERE "sessionId" IN ('dev-session', 'dev-session-b2');
 DELETE FROM "SecondCheckConfirmation" WHERE "sessionId" IN ('dev-session', 'dev-session-b2');
+DELETE FROM "Headcount" WHERE "sessionId" IN ('dev-session', 'dev-session-b2');
 DELETE FROM "QrToken" WHERE "sessionId" IN ('dev-session', 'dev-session-b2');
 DELETE FROM "Device" WHERE "studentId" IN ('dev-student', 'dev-student-2', 'dev-student-3');
 DELETE FROM "Passkey" WHERE "studentId" IN ('dev-student', 'dev-student-2', 'dev-student-3');

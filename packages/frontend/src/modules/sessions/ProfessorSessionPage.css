@@ -104,7 +104,8 @@
   max-height: 160px;
 }
 /* "Save only" for unusual scans: they stay in the log but are not listed. */
-.ps-hide-flagged .la-flagged {
+.ps-hide-flagged .la-flagged,
+.ps-hide-flagged .la-risk {
   display: none;
 }
 

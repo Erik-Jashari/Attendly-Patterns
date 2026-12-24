@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
-import { scanPayload } from '@attendly/shared';
+import { HeadcountResult, compareHeadcount, scanPayload } from '@attendly/shared';
 import { ActiveStudentRule } from '../src/business/attendance/ActiveStudentRule.js';
 import { AttendanceService } from '../src/business/attendance/AttendanceService.js';
 import { ChallengeRule } from '../src/business/attendance/ChallengeRule.js';
@@ -19,6 +19,7 @@ import { ScanChallengeStore } from '../src/business/attendance/ScanChallengeStor
 import { ScanValidator } from '../src/business/attendance/ScanValidator.js';
 import { SignatureRule } from '../src/business/attendance/SignatureRule.js';
 import { UserVerificationRule } from '../src/business/attendance/UserVerificationRule.js';
+import { HeadcountService } from '../src/business/reports/HeadcountService.js';
 import { JustificationsService } from '../src/business/justifications/JustificationsService.js';
 import { QrTokenFactory } from '../src/business/sessions/QrTokenFactory.js';
 import { SessionsService } from '../src/business/sessions/SessionsService.js';
@@ -77,6 +78,7 @@ class FakeAttendanceRepository {
   async findBySessionAndStudent(sessionId, studentId) {
     return this.records.find((r) => r.sessionId === sessionId && r.studentId === studentId) ?? null;
   }
+  async findBySession(sessionId) { return this.records.filter((r) => r.sessionId === sessionId); }
   async create(data) {
     if (await this.findBySessionAndStudent(data.sessionId, data.studentId)) return null;
     const record = { id: `r${this.records.length + 1}`, ...data };
@@ -299,13 +301,23 @@ test('KNOWN LIMIT, attack 11, scan from the corridor: within the GPS error it is
   assert.deepEqual([record.status, record.reviewStatus], ['PRESENT', null]);
 });
 
-test('KNOWN LIMIT, attack 12, your unlocked phone given to a friend: accepted; needs the headcount', async () => {
-  const uni = await openClass();
+test('attack 12, your unlocked phone given to a friend: the scan passes, the headcount shows one too many', async () => {
+  const uni = await openClass({ overrides: { headcount: true } });
   const yourPhone = new Browser();
   await uni.scan('s1', yourPhone, await uni.readScreen());
   await uni.openAfterDays('c2', 7);
   const record = await uni.scan('s1', yourPhone, await uni.readScreen('c2')); // held by the friend
   assert.deepEqual([record.reviewStatus, record.riskScore], [null, 0]);
+  await uni.scan('friend', new Browser(), await uni.readScreen('c2'));
+
+  const counts = new Map();
+  const headcount = new HeadcountService({
+    repository: { async save(id, count) { counts.set(id, count); } },
+    attendance: uni.attendance,
+    sessions: uni.sessions,
+  });
+  const { count } = await headcount.saveHeadcount('c2', 1, PROFESSOR); // only the friend sits there
+  assert.deepEqual(compareHeadcount(count), { result: HeadcountResult.TOO_MANY_MARKED, difference: 1 });
 });
 
 test('attack 13, the professor persuaded to mark you by hand: needs a note and leaves an audit entry', async () => {

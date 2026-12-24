@@ -30,6 +30,7 @@ import { SignatureRule } from './business/attendance/SignatureRule.js';
 import { UserVerificationRule } from './business/attendance/UserVerificationRule.js';
 import { AbsenceLimitWarner } from './business/reports/AbsenceLimitWarner.js';
 import { CsvReportExporter } from './business/reports/CsvReportExporter.js';
+import { HeadcountService } from './business/reports/HeadcountService.js';
 import { PdfReportExporter } from './business/reports/PdfReportExporter.js';
 import { ReportsService } from './business/reports/ReportsService.js';
 import { XlsxReportExporter } from './business/reports/XlsxReportExporter.js';
@@ -66,6 +67,7 @@ import { AdminCampusController } from './presentation/admin/AdminCampusControlle
 import { AdminCoursesController } from './presentation/admin/AdminCoursesController.js';
 import { AdminRoutes } from './presentation/admin/AdminRoutes.js';
 import { AdminUsersController } from './presentation/admin/AdminUsersController.js';
+import { HeadcountRepository } from './data/reports/HeadcountRepository.js';
 import { ReportsRepository } from './data/reports/ReportsRepository.js';
 import { SessionsRepository } from './data/sessions/SessionsRepository.js';
 import { AttendanceController } from './presentation/attendance/AttendanceController.js';
@@ -77,6 +79,7 @@ import { ProximityController } from './presentation/attendance/ProximityControll
 import { ProximityRoutes } from './presentation/attendance/ProximityRoutes.js';
 import { AuthController } from './presentation/auth/AuthController.js';
 import { AuthRoutes } from './presentation/auth/AuthRoutes.js';
+import { HeadcountController } from './presentation/reports/HeadcountController.js';
 import { ReportsController } from './presentation/reports/ReportsController.js';
 import { ReportsRoutes } from './presentation/reports/ReportsRoutes.js';
 import { SessionsController } from './presentation/sessions/SessionsController.js';
@@ -207,6 +210,13 @@ export function createApp() {
   attendanceService.addAbsencesRecordedListener(
     new AbsenceLimitWarner({ reports: reportsService, repository: reportsRepository, notifications: notificationService }),
   );
+  // The professor's count of the people in the room, compared with the marked students.
+  const headcountService = new HeadcountService({
+    repository: new HeadcountRepository(),
+    attendance: attendanceService,
+    sessions: sessionsService,
+    audit,
+  });
 
   // ---------- justifications ----------
   // Uses attendance (getRecord, getStudentRecords, markExcused) and sessions (getSession) through their services.
@@ -248,7 +258,7 @@ export function createApp() {
   );
   app.use('/api/attendance', ProximityRoutes.create(new ProximityController(proximityService, AuthGuard), AuthGuard));
   app.use('/api/attendance', LaptopHelperRoutes.create(new LaptopHelperController(laptopHelper, AuthGuard), AuthGuard));
-  app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService)));
+  app.use('/api/reports', ReportsRoutes.create(new ReportsController(reportsService), new HeadcountController(headcountService)));
   app.use('/api/justifications', JustificationsRoutes.create(new JustificationsController(justificationsService)));
   app.use('/api/notifications', NotificationsRoutes.create(new NotificationsController(notificationService)));
 

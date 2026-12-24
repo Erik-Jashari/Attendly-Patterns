@@ -1,4 +1,4 @@
-import { AttendanceStatus, SessionStatus } from '@attendly/shared';
+import { AttendanceMethod, AttendanceStatus, SessionStatus } from '@attendly/shared';
 import {
   ForbiddenError,
   InvalidInputError,
@@ -12,6 +12,7 @@ import { CourseTrends } from './CourseTrends.js';
 import { ExportFile } from './ExportFile.js';
 import { IReportsService } from './IReportsService.js';
 import { LimitStatus } from './LimitStatus.js';
+import { PairDetector } from './PairDetector.js';
 import { StudentSummary } from './StudentSummary.js';
 
 /** The limit counts for the whole course, so records are read from the very beginning up to `to`. */
@@ -31,6 +32,7 @@ export class ReportsService extends IReportsService {
   #attendance;
   #sessions;
   #calculator;
+  #pairDetector;
   #now;
   /**
    * Strategy: the registered export formats, format() → exporter. Filled by app.js.
@@ -45,14 +47,23 @@ export class ReportsService extends IReportsService {
    * @param {import('../attendance/IAttendanceService.js').IAttendanceService} deps.attendance
    * @param {import('../sessions/ISessionsService.js').ISessionsService} deps.sessions
    * @param {AttendanceCalculator} [deps.calculator]
+   * @param {PairDetector} [deps.pairDetector]
    * @param {() => Date} [deps.now]
    */
-  constructor({ repository, attendance, sessions, calculator = new AttendanceCalculator(), now = () => new Date() }) {
+  constructor({
+    repository,
+    attendance,
+    sessions,
+    calculator = new AttendanceCalculator(),
+    pairDetector = new PairDetector(),
+    now = () => new Date(),
+  }) {
     super();
     this.#repository = repository;
     this.#attendance = attendance;
     this.#sessions = sessions;
     this.#calculator = calculator;
+    this.#pairDetector = pairDetector;
     this.#now = now;
   }
 
@@ -236,6 +247,33 @@ export class ReportsService extends IReportsService {
             a.fullName.localeCompare(b.fullName, 'sq'),
         ),
     };
+  }
+
+  async getScanPairs(courseId, professorId) {
+    if (!courseId || !professorId) throw new InvalidInputError('Mungon lënda ose profesori.');
+    const course = await this.#checkTeacher(courseId, professorId);
+    const students = new Map(
+      (await this.#repository.findActiveStudents(courseId)).map((s) => [
+        s.id,
+        { studentId: s.id, studentNumber: s.studentNumber ?? '', fullName: `${s.firstName} ${s.lastName}` },
+      ]),
+    );
+    const closed = await this.#closedRecords(await this.#attendance.getRecords(courseId, MIN_DATE, this.#now()));
+
+    /** @type {Map<string, object[]>} sessionId → its real scans (marks by hand have no scan time) */
+    const scans = new Map();
+    for (const { record } of closed) {
+      const { sessionId, studentId, method, status, scannedAt } = record;
+      const there = status === AttendanceStatus.PRESENT || status === AttendanceStatus.LATE;
+      if (method !== AttendanceMethod.QR || !there || !scannedAt || !students.has(studentId)) continue;
+      scans.set(sessionId, [...(scans.get(sessionId) ?? []), { studentId, scannedAt }]);
+    }
+    const pairs = this.#pairDetector.detect([...scans.values()]).map(({ studentIds, together, shared }) => ({
+      students: studentIds.map((id) => students.get(id)),
+      together,
+      shared,
+    }));
+    return { courseId: course.id, pairs };
   }
 
   async getLimitStandings(courseId, studentIds) {

@@ -1,16 +1,16 @@
 // Calls to the reports API (/api/reports). Errors are thrown with the server's message (Albanian).
 import { apiFetch } from '../../common/auth.js';
 
-async function send(path) {
+async function send(path, options) {
   try {
-    return await apiFetch(`/api/reports${path}`);
+    return await apiFetch(`/api/reports${path}`, options);
   } catch {
     throw new Error('Nuk ka lidhje me serverin.');
   }
 }
 
-async function getJson(path) {
-  const response = await send(path);
+async function getJson(path, options) {
+  const response = await send(path, options);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error ?? 'Kërkesa dështoi.');
   return body;
@@ -70,6 +70,27 @@ export function getCourseTrends(courseId) {
 /** The course's students near or over the absence limit, most urgent first (professor). */
 export function getAtRiskStudents(courseId) {
   return getJson(`/courses/${encodeURIComponent(courseId)}/at-risk`);
+}
+
+/** Pairs of students who keep scanning at the same moment (professor). */
+export function getScanPairs(courseId) {
+  return getJson(`/courses/${encodeURIComponent(courseId)}/scan-pairs`);
+}
+
+const headcountPath = (sessionId) => `/sessions/${encodeURIComponent(sessionId)}/headcount`;
+
+/** @returns {Promise<{marked: number, count: {people: number, marked: number, countedAt: string} | null}>} */
+export function getHeadcount(sessionId) {
+  return getJson(headcountPath(sessionId));
+}
+
+/** The professor's count of the people in the room; answers like getHeadcount. */
+export function saveHeadcount(sessionId, people) {
+  return getJson(headcountPath(sessionId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ people }),
+  });
 }
 
 /** Every course's attendance rate and limit counts (admin). */

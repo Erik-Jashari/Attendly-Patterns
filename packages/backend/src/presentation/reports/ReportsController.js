@@ -38,6 +38,11 @@ export class ReportsController {
     res.json(await this.#service.getAtRiskStudents(req.params.id, AuthGuard.currentUser(req).id));
   };
 
+  /** GET /api/reports/courses/:id/scan-pairs → 200 { courseId, pairs[] } */
+  getScanPairs = async (req, res) => {
+    res.json(await this.#service.getScanPairs(req.params.id, AuthGuard.currentUser(req).id));
+  };
+
   /** GET /api/reports/university → 200 every course's rate and limit counts (admin) */
   getUniversityOverview = async (_req, res) => {
     res.json(await this.#service.getUniversityOverview());

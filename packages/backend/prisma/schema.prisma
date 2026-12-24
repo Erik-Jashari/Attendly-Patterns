@@ -272,6 +272,7 @@ model ClassSession {
   attendanceRecords AttendanceRecord[]
   scanAttempts      ScanAttempt[]
   secondChecks      SecondCheckConfirmation[]
+  headcount         Headcount?
 
   @@unique([timetableSlotId, date]) // generating the timetable twice never creates a session twice
   @@index([courseId, date])
@@ -428,8 +429,18 @@ model ScanAttempt {
 
 // ---------------------------------------------------------------------------
 // justifications module (Ermir)
-// reports (Amir) has no table: AttendanceReport is computed on request.
+// reports (Amir): AttendanceReport is computed on request; only the headcount is stored.
 // ---------------------------------------------------------------------------
+
+/// reports: how many people the professor counted in the room (the last count of the session).
+model Headcount {
+  sessionId String   @id
+  people    Int // people the professor saw
+  marked    Int // students marked as there at that moment
+  countedAt DateTime
+
+  session ClassSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
 
 enum JustificationStatus {
   PENDING

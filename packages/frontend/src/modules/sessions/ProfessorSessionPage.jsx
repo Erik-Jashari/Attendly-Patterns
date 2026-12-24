@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useSessionEvents } from '../../common/realtime/useSessionEvents.js';
 import LaptopHelperPanel from '../attendance/LaptopHelperPanel.jsx';
 import LiveAttendanceList from '../attendance/LiveAttendanceList.jsx';
+import HeadcountPanel from '../reports/HeadcountPanel.jsx';
 import { canFloat, openFloatingWindow } from './floating-window.js';
 import './ProfessorSessionPage.css';
 import { formatCountdown, secondCheckPhase, useNow } from './second-check.js';
@@ -297,6 +298,7 @@ function SessionCard({ session, busy, reviewing, onOpen, onClose, onExtend, onCa
       {reviewing && (
         <div className={`ps-review ${flaggedClass(session)}`}>
           {checkRan(session) && <SecondCheckPanel session={session} />}
+          {session.security?.headcount && <HeadcountPanel session={session} />}
           <LiveAttendanceList key={`review-${session.id}`} sessionId={session.id} />
         </div>
       )}
@@ -401,6 +403,7 @@ export default function ProfessorSessionPage() {
             {openOne.security?.secondCheck && (
               <SecondCheckPanel key={`check-${openOne.id}`} session={openOne} onStarted={reload} />
             )}
+            {openOne.security?.headcount && <HeadcountPanel key={`count-${openOne.id}`} session={openOne} />}
             {openOne.security?.bluetoothLaptop && (
               <LaptopHelperPanel key={`helper-${openOne.id}`} sessionId={openOne.id} />
             )}

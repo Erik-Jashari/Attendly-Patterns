@@ -81,6 +81,19 @@ export class IReportsService {
   }
 
   /**
+   * Pairs of active students who scan within seconds of each other in nearly every closed session,
+   * more often than chance explains (PairDetector). A hint for the professor; changes nothing.
+   * @param {string} courseId
+   * @param {string} professorId the logged-in professor
+   * @returns {Promise<{ courseId: string, pairs: { students: { studentId: string, studentNumber: string,
+   *   fullName: string }[], together: number, shared: number }[] }>}
+   * @throws NotFoundError, ForbiddenError, InvalidInputError
+   */
+  getScanPairs(courseId, professorId) {
+    throw new Error('Not implemented');
+  }
+
+  /**
    * The limit standing of the given students (only those with an ACTIVE enrollment) in a course.
    * Used by AbsenceLimitWarner; not offered over HTTP, so there is no professor check.
    * @param {string} courseId

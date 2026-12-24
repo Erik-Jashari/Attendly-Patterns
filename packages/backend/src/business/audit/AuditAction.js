@@ -43,6 +43,7 @@ export const AuditAction = Object.freeze({
   TIMETABLE_GENERATED: 'session.timetable.generate',
   SECURITY_SAVED: 'session.security.save',
   SECOND_CHECK_STARTED: 'session.second_check',
+  HEADCOUNT_SAVED: 'session.headcount',
 
   ATTENDANCE_MARKED: 'attendance.mark',
   ATTENDANCE_CHANGED: 'attendance.change',
