@@ -507,7 +507,7 @@ Attendly collects location, phone and sometimes health data, so privacy has to b
 
 | Article | What it asks for | What to build |
 | --- | --- | --- |
-| 4 | Keep data only as long as needed | Delete exact location and IP after 30 days; keep only the result |
+| 4 | Keep data only as long as needed | ✅ Delete exact location and IP of scans after 30 days; keep only the result |
 | 5 and 6 | A legal basis; consent can be withdrawn | Ask the university which basis applies; do not rely on consent alone |
 | 8 | Biometric identification is prohibited, with exceptions | No face recognition; passkeys only |
 | 12 and 13 | Tell people what is collected and for how long | Clear notice before the first scan |
@@ -528,7 +528,9 @@ The web app carries the grade; the Android app is a bonus that can be dropped wi
 | Erik (sessions) | Security levels and Advanced page, 5 s codes, two in a row, floating QR window, random second check | Laptop helper that broadcasts the room code |
 | Albion (attendance) | Hosting, silent signing key, one-time challenge, passkey for strict classes, GPS cap, risk score | Redis phone lock |
 | Amir (reports) | Headcount comparison, live screen showing each scan’s risk and reasons | Pair detection |
-| Ermir (justifications) | Review queue for risky scans, automatic location clean-up, attack tests | Android app |
+| Ermir (justifications) | ✅ Review queue for risky scans, automatic location clean-up, attack tests | ✅ Android app |
+
+**Ermir’s column is done (24 December).** Location and IP address of scans are erased after 30 days (`ScanLocationCleaner`). `packages/backend/tests/attacks.test.js` has a test for each of the 14 rows of the cheating table and runs in CI. Five of its tests are marked “KNOWN LIMIT”: they show attacks that still get through (live video call without location, fake GPS, a private tab in the first two weeks, the corridor, a handed-over phone).
 
 Swap names if someone else has an Android phone and Android Studio ready; that person should take the app.
 
@@ -596,8 +598,8 @@ The split follows the modules each person already owns, so nobody has to rewrite
 | Erik (sessions) | 5 s codes, two in a row, scan window, Docker secrets | Random second check, check-out, projector remote | Department minimum levels, room beacon |
 | Albion (attendance) | Remove text box, location first, GPS cap, campus IP rule | Passkey scans, one-time challenge, Redis phone lock, risk score | Native shell with integrity checks |
 | Amir (reports) | Headcount comparison, manual-mark report | Fraud dashboard, pair detection, spot-check picker | Early-warning model, plain-language questions |
-| Ermir (justifications) | Automatic deletion of location data, privacy notice | Appeals, device-reset queue, encrypted documents | Push notifications, calendar feed, offline scan |
-| Everyone | Fix the nginx IP header, add security headers | Attack tests in CI, load test | Pilot in one real class |
+| Ermir (justifications) | ✅ Automatic deletion of location data; privacy notice | Appeals, device-reset queue, encrypted documents | Push notifications, calendar feed, offline scan |
+| Everyone | Fix the nginx IP header, add security headers | ✅ Attack tests in CI; load test | Pilot in one real class |
 
 **How to know it works.** Run a “cheat day” with ten volunteers. Give each one attack from the cheating table and record how many get through, how many honest students are refused, and how long a full class takes to scan. Targets to aim for: no remote scan accepted without a flag, under 2% honest refusals, and 50 students scanned in under two minutes.
 

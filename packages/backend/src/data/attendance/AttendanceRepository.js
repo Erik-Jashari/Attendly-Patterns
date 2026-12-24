@@ -317,6 +317,21 @@ export class AttendanceRepository {
     return attempts.map((attempt) => attempt.reason);
   }
 
+  /**
+   * Erases the exact location and IP address of attempts made before `before`; the attempts stay.
+   * @returns {Promise<number>} how many attempts still had one of them
+   */
+  async forgetScanOrigins(before) {
+    const { count } = await this.#db.scanAttempt.updateMany({
+      where: {
+        createdAt: { lt: before },
+        OR: [{ latitude: { not: null } }, { longitude: { not: null } }, { accuracy: { not: null } }, { ip: { not: null } }],
+      },
+      data: { latitude: null, longitude: null, accuracy: null, ip: null },
+    });
+    return count;
+  }
+
   /** Flagged attempts of a session with the student's name, newest first (at most 200). */
   findFlaggedAttempts(sessionId) {
     return this.#db.scanAttempt.findMany({

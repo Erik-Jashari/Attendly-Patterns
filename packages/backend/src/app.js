@@ -24,6 +24,7 @@ import { PasskeyService } from './business/attendance/PasskeyService.js';
 import { ProximityService } from './business/attendance/ProximityService.js';
 import { RoomCodeStore } from './business/attendance/RoomCodeStore.js';
 import { ScanChallengeStore } from './business/attendance/ScanChallengeStore.js';
+import { ScanLocationCleaner } from './business/attendance/ScanLocationCleaner.js';
 import { ScanValidator } from './business/attendance/ScanValidator.js';
 import { SignatureRule } from './business/attendance/SignatureRule.js';
 import { UserVerificationRule } from './business/attendance/UserVerificationRule.js';
@@ -222,6 +223,9 @@ export function createApp() {
   // Closes OPEN sessions at most 60 s after their endTime (and, at startup, those that ended while down).
   // Started after all listeners are registered, so even the first close reaches every observer.
   new SessionScheduler(sessionsService, 60_000).start();
+
+  // Forgets the exact location and IP address of scans after 30 days (at startup, then every hour).
+  new ScanLocationCleaner(attendanceRepository).start();
 
   // Module routes (presentation layer) are mounted here.
   app.use('/api/auth', AuthRoutes.create(new AuthController(authService, externalLogin, mfaService)));

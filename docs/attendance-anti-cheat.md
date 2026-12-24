@@ -46,7 +46,7 @@ From **40 points** the scan needs review. The points are in `RiskSignal.js`, the
 ## For the other modules
 
 - **Reports (Amir):** nothing to change. The status stays PRESENT or LATE while a review is pending, so it counts as present until rejected. The roster endpoint now returns `reviewStatus`, `riskScore` and `riskReasons` for each record, for the live screen.
-- **Justifications (Ermir):** the review queue is built. A rejected scan is a normal absence, so it can be justified.
+- **Justifications (Ermir):** done. The review queue is built, and a rejected scan is a normal absence, so it can be justified. Scan locations and IP addresses are erased after 30 days, and `attacks.test.js` tests every row of the plan's cheating table (24 December).
 - **Students** see that a scan waits for review, but not the points or reasons.
 - **Database:** migration `20261223120000_attendance_risk_review` adds three fields to `AttendanceRecord`; `20261223200000_attendance_passkeys` adds `Passkey`.
 

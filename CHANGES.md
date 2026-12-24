@@ -155,6 +155,12 @@ In v1 a student could send the QR code to a friend at home, or a friend could sc
 - Every scan, accepted or refused, is written to the scan log with the reason, the location, the device and the IP.
 - Attempts that look like cheating are **flagged**: another student's phone, the student's account on another phone, or a scan from outside the room.
 - The professor sees them in a **"Tentativa të dyshimta"** panel next to the live list.
+- **After 30 days the exact location and the IP address are erased** from the scan log, for privacy: at startup, then every hour. The attempt stays, with its result, reason and distance from the room.
+- Class: `ScanLocationCleaner`.
+
+### Attack tests
+- `packages/backend/tests/attacks.test.js` tries every row of the cheating table in `docs/plan.md` against the real services (with in-memory data), so CI fails if a protection stops working.
+- Tests named **KNOWN LIMIT** show attacks that are still accepted. When a new check stops one, its test must be changed.
 
 ### Risk score: present, needs review or refused
 - Every check returns **points and a reason**. A broken rule still refuses the scan. Otherwise the points are added up, and from **40 points** the scan **needs review**. Points alone never refuse a student: the professor decides.
@@ -495,6 +501,7 @@ All migrations keep the existing data. Phase 6 needed no database change.
 - A student at or over the limit gets a warning after each new absence, not only once. That is on purpose (each one matters), but it can mean several notifications in a busy week.
 - The charts have no dark theme, like the rest of the app.
 - A phone waiting for review stays registered until the professor decides, so reviews should be settled before the next session.
+- The 30-day clean-up covers the scan log only: the audit log keeps the IP address of logins and staff actions, and database backups keep what they contain.
 - Bluetooth shows that a phone was **near** the laptop, not in the room: it passes through floors. The phone reports the signal itself, so a modified app can invent it. The evidence is in memory, so a restart forgets it.
 - The Android app and the phone's browser have different signing keys, so a student must keep to one of them (or have the device reset). Face, fingerprint or PIN works in the app only for builds whose certificate the site and the server list (`android-app/README.md`).
 - The laptop helper is not signed (a certificate costs money), so Windows and the browser warn at the first download. It is Windows only.
